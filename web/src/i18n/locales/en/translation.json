@@ -855,7 +855,12 @@
     "reviewerName": "Reviewer name",
     "reviewerHint": "Must match your signed-in name if you are signed in.",
     "newLetter": "New letter",
-    "entitiesFailed": "Could not load counterparties."
+    "entitiesFailed": "Could not load counterparties.",
+    "recipient": "Recipient email",
+    "recipientPlaceholder": "name@company.com",
+    "recipientInvalid": "Enter a valid email address.",
+    "deliveryFailed": "Delivery failed. The letter was not sent; try again.",
+    "emailNotConfigured": "Email sending is not configured on this server."
   },
   "chair": {
     "title": "Chair",
