@@ -792,6 +792,12 @@ export const api = {
     sendJson<ChairItem>('POST', `/api/meetings/${encodeURIComponent(meetingId)}/chair/confirm`, body),
   listAgreedSets: (meetingId: string) =>
     get<{ sets: AgreedSet[]; truncated: boolean }>(`/api/meetings/${encodeURIComponent(meetingId)}/agreed-points`).then(({ sets }) => sets),
+  createAgreedSet: (meetingId: string, points: { text: Record<string, string> }[]) =>
+    sendJson<{ set_id: string; guest_url: string; expires_at: string | null }>(
+      'POST',
+      `/api/meetings/${encodeURIComponent(meetingId)}/agreed-points`,
+      { points },
+    ),
   revokeAgreedSet: (meetingId: string, setId: string) =>
     sendJson<{ set_id: string; revoked_at: string }>(
       'POST',
