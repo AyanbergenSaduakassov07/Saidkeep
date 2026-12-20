@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from typing import Any
 
 import httpx
 from pydantic import BaseModel
 
-from ..meetings.egress_log import logged_call
+from ..meetings.egress_log import logged_text_call
+from ..meetings.redaction import PlaceholderError, check_name_placeholders, restore_names, roster_request
 from .languages import language_name
 
 GOOGLE_URL = "https://translation.googleapis.com/language/translate/v2"
@@ -36,19 +38,26 @@ class GoogleTranslator:
         self._client = client or httpx.AsyncClient(timeout=TIMEOUT_S)
 
     async def _one(self, text: str, source: str | None, target: str) -> str:
-        body = {"q": text, "target": target, "format": "text"}
-        if source:
-            body["source"] = source
-        with logged_call(
-            self.name, "translate", endpoint_host="translation.googleapis.com", texts=[text], task="translate"
+        with logged_text_call(self.name, "translate", endpoint_host="translation.googleapis.com", texts=[text]) as (
+            (protected,),
+            names,
         ):
+            body = {"q": protected, "target": target, "format": "text"}
+            if source:
+                body["source"] = source
             response = await self._client.post(GOOGLE_URL, json=body, headers={"X-Goog-Api-Key": self._key})
             if response.status_code != 200:
                 raise TranslationError(f"Google Translate HTTP {response.status_code}")
-            return response.json()["data"]["translations"][0]["translatedText"]
+            translated = response.json()["data"]["translations"][0]["translatedText"]
+            try:
+                check_name_placeholders(translated, names, source=protected)
+            except PlaceholderError as exc:
+                raise TranslationError(str(exc)) from exc
+            return restore_names(translated, names)
 
     async def translate(self, text: str, *, source: str | None, targets: list[str], context: list[str]) -> dict:
-        results = await asyncio.gather(*(self._one(text, source, t) for t in targets))
+        with roster_request(has_text=bool(text and targets)):
+            results = await asyncio.gather(*(self._one(text, source, t) for t in targets))
         return dict(zip(targets, results, strict=True))
 
 
@@ -60,10 +69,18 @@ class _Item(BaseModel):
 class _Out(BaseModel):
     translations: list[_Item]
 
+    @staticmethod
+    def check_extraction_placeholders(value: Any, names: dict[str, str], *, prompt: str) -> None:
+        current = json.loads(prompt)["current"]
+        if isinstance(value, dict) and isinstance(value.get("translations"), list):
+            for item in value["translations"]:
+                if isinstance(item, dict) and isinstance(item.get("text"), str):
+                    check_name_placeholders(item["text"], names, source=current)
+
 
 SYSTEM = (
     "You are a live meeting interpreter. Translate the CURRENT line into each requested language. "
-    "Keep numbers, names, dates and amounts exactly. Do not add or omit content. "
+    "Keep numbers, names, dates, amounts and [person:…] placeholders exactly. Do not add or omit content. "
     "The PREVIOUS lines are context only; never translate them."
 )
 
