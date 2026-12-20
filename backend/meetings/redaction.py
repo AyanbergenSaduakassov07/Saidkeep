@@ -21,14 +21,9 @@ This is pattern-based redaction — emails, phone numbers, long digit strings
 numbers, postcodes, and URLs. Those are the identifiers that appear verbatim in
 speech-to-text output and that carry the most direct re-identification risk.
 
-Person names have helpers (``redact_names`` / ``restore_names``) that give
-reversible per-call placeholders for the org's known users (KK/RU/EN, capitalised,
-case-sensitive). They are NOT wired into the egress path: nothing restores names
-in model replies yet, so wiring them would leave placeholders in saved output.
-
-That means REDACT_TRANSCRIPTS is a mitigation, not anonymisation. It lowers the
-identifier surface; it does not make a transcript safe to send anywhere. A
-meeting that must not leave the machine needs a local model, not this.
+Known person names are masked at the cloud text provider boundary, independently
+of the optional identifier rules below. Replies restore the original surfaces
+locally when the provider returns the placeholders intact.
 
 Off by default
 --------------
@@ -45,8 +40,8 @@ import logging
 import os
 import re
 import secrets
-import time
 from dataclasses import dataclass, field
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -109,9 +104,7 @@ def org_config(org_id: str) -> RedactionConfig | None:
 
 
 def reset_org_configs() -> None:
-    global _names_cache
     _org_configs.clear()
-    _names_cache = None
 
 
 def _strictest(configs: list[RedactionConfig]) -> RedactionConfig:
@@ -169,67 +162,75 @@ def redact(text: str, *, config: RedactionConfig | None = None) -> RedactionResu
     return RedactionResult(text=redacted, counts=counts)
 
 
-# Names of the org's users, loaded lazily from the database and refreshed every
-# _NAMES_TTL seconds. shortcut: org-blind union of every user's name, scope by org_id at egress before hosted multi-tenant.
-_NAMES_TTL = 30.0
+# shortcut: match capitalised roster names with short suffixes, add local NER for unlisted names.
+# Provider singletons lack org context, so the roster is the union across orgs.
 _NAME_MIN_LEN = 3
-_names_cache: tuple[float, re.Pattern[str] | None] | None = None
 
 
 def _name_pattern() -> re.Pattern[str] | None:
-    global _names_cache
-    if _names_cache and time.monotonic() - _names_cache[0] < _NAMES_TTL:
-        return _names_cache[1]
-    pattern = None
-    try:
-        from ..database import User, new_session
+    from ..database import User, new_session
 
-        db = new_session()
-        try:
-            full_names = [name for (name,) in db.query(User.full_name).all()]
-        finally:
-            db.close()
-        # Capitalised tokens only, matched case-sensitively: "Will" is a name, "will" is a verb.
+    with new_session() as db:
         tokens = {
-            t
-            for name in full_names
-            for t in re.split(r"[\s,.]+", name or "")
-            if len(t) >= _NAME_MIN_LEN and t[0].isupper()
+            token
+            for (name,) in db.query(User.full_name)
+            for token in re.split(r"[\s,.]+", name or "")
+            if len(token) >= _NAME_MIN_LEN and token[0].isupper()
         }
-        if tokens:
-            alternation = "|".join(re.escape(t) for t in sorted(tokens, key=len, reverse=True))
-            pattern = re.compile(rf"(?<!\w)(?:{alternation})\w{{0,3}}(?!\w)")
-    except Exception as exc:  # the database may not be initialised yet
-        logger.warning("Could not load person names for redaction: %s", exc)
-    _names_cache = (time.monotonic(), pattern)
-    return pattern
+    if not tokens:
+        return None
+    alternation = "|".join(re.escape(token) for token in sorted(tokens, key=len, reverse=True))
+    return re.compile(rf"(?<!\w)(?:{alternation})\w{{0,3}}(?!\w)")
+
+
+def redact_name_batch(texts: list[str], *, reversible: bool = True) -> tuple[list[str], dict[str, str], int]:
+    """Mask roster names consistently across one request and count replacements."""
+    pattern = _name_pattern() if any(texts) else None
+    if pattern is None:
+        return texts, {}, 0
+
+    nonce = secrets.token_hex(8)
+    by_surface: dict[str, str] = {}
+
+    def replacement(match: re.Match[str]) -> str:
+        if not reversible:
+            # Embeddings need stable inputs across indexing and retrieval.
+            return "[person]"
+        surface = match.group()
+        return by_surface.setdefault(surface, f"[person:{nonce}:{len(by_surface) + 1}]")
+
+    results = [pattern.subn(replacement, text) for text in texts]
+    return (
+        [text for text, _ in results],
+        {token: name for name, token in by_surface.items()},
+        sum(count for _, count in results),
+    )
 
 
 def redact_names(text: str) -> tuple[str, dict[str, str]]:
-    """Replace known person names with reversible placeholders; returns (text, placeholder -> name).
-
-    Not wired into ``redact_for_egress``: nothing yet calls ``restore_names`` on model replies, so
-    wiring it would leave placeholders in saved output. The per-call nonce keeps a literal
-    ``[person:N]`` in the input from being mistaken for one of ours.
-    """
-    pattern = _name_pattern()
-    if not (pattern and text):
-        return text, {}
-    nonce, mapping, by_surface = secrets.token_hex(3), {}, {}
-
-    def _sub(match: re.Match[str]) -> str:
-        surface = match.group(0)
-        if surface not in by_surface:
-            by_surface[surface] = f"[person:{nonce}:{len(by_surface) + 1}]"
-            mapping[by_surface[surface]] = surface
-        return by_surface[surface]
-
-    return pattern.sub(_sub, text), mapping
+    """Replace known person names and return a placeholder-to-name map."""
+    texts, mapping, _ = redact_name_batch([text])
+    return texts[0], mapping
 
 
 def restore_names(text: str, mapping: dict[str, str]) -> str:
-    """Put the original names back using the map ``redact_names`` returned."""
-    return re.sub(r"\[person:[0-9a-f]{6}:\d+\]", lambda m: mapping.get(m.group(0), m.group(0)), text or "")
+    """Restore only placeholders generated for this call."""
+    if not mapping:
+        return text
+    return re.sub(r"\[person:[0-9a-f]{16}:\d+\]", lambda m: mapping.get(m.group(), m.group()), text)
+
+
+def restore_name_values(value: Any, mapping: dict[str, str]) -> Any:
+    """Restore structured replies after JSON decoding and before schema validation."""
+    if not mapping:
+        return value
+    if isinstance(value, str):
+        return restore_names(value, mapping)
+    if isinstance(value, list):
+        return [restore_name_values(item, mapping) for item in value]
+    if isinstance(value, dict):
+        return {restore_names(key, mapping): restore_name_values(item, mapping) for key, item in value.items()}
+    return value
 
 
 def redact_many_for_egress(texts: list[str]) -> list[str]:

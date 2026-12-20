@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
@@ -60,7 +61,9 @@ class CallRecord:
 
     @property
     def is_cloud(self) -> bool:
-        return (self.endpoint_host or "") not in LOCAL_HOSTS
+        from ..ai.router import _is_cloud
+
+        return _is_cloud(self.endpoint_host)
 
 
 def host_of(base_url: str | None, *, default: str | None = None) -> str | None:
@@ -157,3 +160,26 @@ def logged_call(
     finally:
         call.duration_ms = int((time.monotonic() - started) * 1000)
         record(call, db=db)
+
+
+@contextmanager
+def logged_text_call(
+    provider: str,
+    task: str,
+    *,
+    texts: list[str],
+    endpoint_host: str | None,
+    model: str | None = None,
+) -> Iterator[tuple[list[str], dict[str, str]]]:
+    """Enforce routing and yield the only text that should reach the provider."""
+    from .redaction import redact_name_batch
+
+    with logged_call(provider, task, model=model, endpoint_host=endpoint_host, texts=texts, task=task) as call:
+        if not call.is_cloud:
+            yield texts, {}
+            return
+        protected, mapping, count = redact_name_batch(texts, reversible=task != "embed")
+        call.redaction_enabled = True
+        call.redactions_applied = count
+        call.characters_sent = sum(map(len, protected))
+        yield protected, mapping

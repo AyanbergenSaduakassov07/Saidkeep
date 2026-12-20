@@ -14,7 +14,8 @@ import os
 import httpx
 from pydantic import BaseModel
 
-from ..meetings.egress_log import logged_call
+from ..meetings.egress_log import logged_text_call
+from ..meetings.redaction import restore_names
 from .languages import language_name
 
 GOOGLE_URL = "https://translation.googleapis.com/language/translate/v2"
@@ -36,16 +37,17 @@ class GoogleTranslator:
         self._client = client or httpx.AsyncClient(timeout=TIMEOUT_S)
 
     async def _one(self, text: str, source: str | None, target: str) -> str:
-        body = {"q": text, "target": target, "format": "text"}
-        if source:
-            body["source"] = source
-        with logged_call(
-            self.name, "translate", endpoint_host="translation.googleapis.com", texts=[text], task="translate"
+        with logged_text_call(self.name, "translate", endpoint_host="translation.googleapis.com", texts=[text]) as (
+            (protected,),
+            names,
         ):
+            body = {"q": protected, "target": target, "format": "text"}
+            if source:
+                body["source"] = source
             response = await self._client.post(GOOGLE_URL, json=body, headers={"X-Goog-Api-Key": self._key})
             if response.status_code != 200:
                 raise TranslationError(f"Google Translate HTTP {response.status_code}")
-            return response.json()["data"]["translations"][0]["translatedText"]
+            return restore_names(response.json()["data"]["translations"][0]["translatedText"], names)
 
     async def translate(self, text: str, *, source: str | None, targets: list[str], context: list[str]) -> dict:
         results = await asyncio.gather(*(self._one(text, source, t) for t in targets))
