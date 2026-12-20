@@ -294,7 +294,7 @@ function CreateSet({ meetingId, language }: { meetingId: string; language: strin
         {create.isPending ? t('agreedStaff.creating') : t('agreedStaff.create')}
       </Button>
       {guestUrl && (
-        <div role="status" className="space-y-1 text-sm" data-testid="agreed-guest-url">
+        <output className="block space-y-1 text-sm" data-testid="agreed-guest-url">
           <p className="text-xs text-muted-foreground">{t('agreedStaff.guestUrl')}</p>
           <div className="flex items-center gap-2">
             <code className="break-all text-xs">{guestUrl}</code>
@@ -305,7 +305,7 @@ function CreateSet({ meetingId, language }: { meetingId: string; language: strin
               <span className="text-xs text-destructive">{t('agreedStaff.copyFailed')}</span>
             )}
           </div>
-        </div>
+        </output>
       )}
       {create.error && <ErrorNotice message={t('agreedStaff.createFailed')} error={create.error} />}
     </div>
