@@ -165,23 +165,27 @@ class OpenAIProvider(LLMProvider):
         max_tokens: int | None = None,
         temperature: float | None = None,
     ) -> Completion:
-        self.guard("answer")
-        client = self._get_client()
+        from ...meetings.redaction import check_name_placeholders, restore_names
 
-        async def _call():
-            try:
-                return await client.chat.completions.create(
-                    model=self.config.model,
-                    messages=self._messages(prompt, system),
-                    max_tokens=self.resolved_max_tokens(max_tokens),
-                    temperature=self.resolved_temperature(temperature),
-                )
-            except Exception as exc:
-                raise self._wrap_error(exc) from exc
+        with self.text_call("answer", [prompt, system or ""]) as ((prompt, system), names):
+            client = self._get_client()
 
-        response = await retry_with_backoff(_call, description="openai.generate")
-        text = self._first_choice(response, "generate").message.content or ""
-        return Completion(text=text, model=response.model, usage=self._usage(response))
+            async def _call():
+                try:
+                    return await client.chat.completions.create(
+                        model=self.config.model,
+                        messages=self._messages(prompt, system),
+                        max_tokens=self.resolved_max_tokens(max_tokens),
+                        temperature=self.resolved_temperature(temperature),
+                    )
+                except Exception as exc:
+                    raise self._wrap_error(exc) from exc
+
+            response = await retry_with_backoff(_call, description="openai.generate")
+
+            text = self._first_choice(response, "generate").message.content or ""
+            check_name_placeholders(text, names)
+            return Completion(text=restore_names(text, names), model=response.model, usage=self._usage(response))
 
     async def generate_stream(
         self,
@@ -191,30 +195,39 @@ class OpenAIProvider(LLMProvider):
         max_tokens: int | None = None,
         temperature: float | None = None,
     ) -> AsyncIterator[str]:
-        self.guard("answer")
-        client = self._get_client()
+        from ...meetings.redaction import check_name_placeholders, restore_names
 
-        async def _open():
+        with self.text_call("answer", [prompt, system or ""]) as ((prompt, system), names):
+            client = self._get_client()
+
+            async def _open():
+                try:
+                    return await client.chat.completions.create(
+                        model=self.config.model,
+                        messages=self._messages(prompt, system),
+                        max_tokens=self.resolved_max_tokens(max_tokens),
+                        temperature=self.resolved_temperature(temperature),
+                        stream=True,
+                    )
+                except Exception as exc:
+                    raise self._wrap_error(exc) from exc
+
+            # Only opening the stream is retried; a stream that breaks midway cannot be replayed.
+            stream = await retry_with_backoff(_open, description="openai.generate_stream")
+            buffered = []
             try:
-                return await client.chat.completions.create(
-                    model=self.config.model,
-                    messages=self._messages(prompt, system),
-                    max_tokens=self.resolved_max_tokens(max_tokens),
-                    temperature=self.resolved_temperature(temperature),
-                    stream=True,
-                )
+                async for chunk in stream:
+                    delta = chunk.choices[0].delta.content if chunk.choices else None
+                    if delta and names:
+                        buffered.append(delta)
+                    elif delta:
+                        yield delta
             except Exception as exc:
                 raise self._wrap_error(exc) from exc
-
-        # Only opening the stream is retried; a stream that breaks midway cannot be replayed.
-        stream = await retry_with_backoff(_open, description="openai.generate_stream")
-        try:
-            async for chunk in stream:
-                delta = chunk.choices[0].delta.content if chunk.choices else None
-                if delta:
-                    yield delta
-        except Exception as exc:
-            raise self._wrap_error(exc) from exc
+            if names:
+                text = "".join(buffered)
+                check_name_placeholders(text, names)
+                yield restore_names(text, names)
 
     @staticmethod
     def _first_choice(response, operation: str):
@@ -243,52 +256,46 @@ class OpenAIProvider(LLMProvider):
         system: str | None = None,
         max_tokens: int | None = None,
     ) -> TModel:
-        self.guard("extract")
-        client = self._get_client()
-        messages, extra = self._extract_request(prompt, schema, system)
+        from ...meetings.redaction import check_extraction_placeholders, restore_name_values
 
-        async def _call():
-            try:
-                return await client.chat.completions.create(
-                    model=self.config.model,
-                    messages=messages,
-                    max_tokens=self.resolved_max_tokens(max_tokens),
-                    **extra,
+        with self.text_call("extract", [prompt, system or ""]) as ((prompt, system), names):
+            client = self._get_client()
+            messages, extra = self._extract_request(prompt, schema, system)
+
+            async def _call():
+                try:
+                    return await client.chat.completions.create(
+                        model=self.config.model,
+                        messages=messages,
+                        max_tokens=self.resolved_max_tokens(max_tokens),
+                        **extra,
+                    )
+                except Exception as exc:
+                    raise self._wrap_error(exc) from exc
+
+            response = await retry_with_backoff(_call, description="openai.extract")
+
+            choice = self._first_choice(response, "extract")
+            if choice.finish_reason == "length":
+                raise ProviderError(
+                    f"Extraction hit the {self.resolved_max_tokens(max_tokens)}-token ceiling and was truncated."
                 )
-            except Exception as exc:
-                raise self._wrap_error(exc) from exc
 
-        response = await retry_with_backoff(_call, description="openai.extract")
+            content = choice.message.content or ""
+            try:
+                payload = self._parse_json(content)
+            except json.JSONDecodeError as exc:
+                raise ProviderError(f"Extraction returned non-JSON content: {exc}") from exc
 
-        choice = self._first_choice(response, "extract")
-        if choice.finish_reason == "length":
-            raise ProviderError(
-                f"Extraction hit the {self.resolved_max_tokens(max_tokens)}-token ceiling and was truncated."
-            )
-
-        content = choice.message.content or ""
-        try:
-            payload = self._parse_json(content)
-        except json.JSONDecodeError as exc:
-            raise ProviderError(f"Extraction returned non-JSON content: {exc}") from exc
-
-        try:
-            return schema.model_validate(payload)
-        except ValidationError as exc:
-            raise ProviderError(f"Extraction did not satisfy {schema.__name__}: {exc}") from exc
+            check_extraction_placeholders(schema, payload, names, prompt=prompt)
+            try:
+                return schema.model_validate(restore_name_values(payload, names))
+            except ValidationError as exc:
+                raise ProviderError(f"Extraction did not satisfy {schema.__name__}: {exc}") from exc
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        from ...meetings.egress_log import host_of, logged_call
-
-        with logged_call(
-            self.config.name,
-            "embed",
-            model=self.config.embedding_model or self.config.model,
-            endpoint_host=host_of(self.config.base_url, default=self._default_host()),
-            texts=texts,
-            task="embed",
-        ):
-            return await self._embed(texts)
+        with self.text_call("embed", texts) as (protected, _):
+            return await self._embed(protected)
 
     def _default_host(self) -> str:
         return "api.openai.com" if self.config.name == "openai" else "api.anthropic.com"
