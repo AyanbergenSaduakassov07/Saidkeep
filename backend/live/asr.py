@@ -146,11 +146,18 @@ class LocalWhisperASR(_QueueASR):
         await self._events.put(_END)
 
     def _transcribe(self, pcm: bytes, start_ms: int) -> list[AsrEvent]:
-        import numpy as np
-
         from ..transcription.providers.faster_whisper_provider import _segment_language, is_hallucination
 
-        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        try:
+            import numpy as np
+
+            audio: object = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        except ModuleNotFoundError:
+            from array import array
+
+            samples = array("h")
+            samples.frombytes(pcm)
+            audio = array("f", (s / 32768.0 for s in samples))
         segments, info = self._model.transcribe(
             audio, language=self.language, initial_prompt=self._initial_prompt, vad_filter=True
         )
