@@ -24,6 +24,10 @@ class Extracted(BaseModel):
     mentions: list[str]
 
 
+class BudgetReview(BaseModel):
+    title: str
+
+
 @pytest.fixture
 def org(db):
     organization = Organization(name="Test", slug="test-cloud-redaction")
@@ -204,23 +208,65 @@ def test_audit_records_redaction_state_for_unknown_host(db, org, monkeypatch, en
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("damage", ["omit", "mangle"])
-async def test_google_rejects_damaged_placeholders(db, org, damage: str) -> None:
+@pytest.mark.parametrize("mixed_targets", [False, True])
+async def test_google_rejects_damaged_placeholders(db, org, damage: str, mixed_targets: bool) -> None:
     import httpx
 
     from backend.live.translate import GoogleTranslator, TranslationError
 
     def handle(request: httpx.Request) -> httpx.Response:
-        protected = json.loads(request.content)["q"]
+        body = json.loads(request.content)
+        protected = body["q"]
         assert_no_names(protected)
         text = "translation" if damage == "omit" else protected.replace("[person:", "[ personne :")
+        if body["target"] == "ru":
+            text = protected
         return httpx.Response(200, json={"data": {"translations": [{"translatedText": text}]}})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
         translator = GoogleTranslator(api_key="test", client=client)
-        with pytest.raises(TranslationError, match="placeholder"):
-            await translator.translate(MENTIONS, source=None, targets=["en"], context=[])
+        if mixed_targets:
+            assert await translator.translate(MENTIONS, source=None, targets=["en", "ru"], context=[]) == {
+                "ru": MENTIONS
+            }
+        else:
+            with pytest.raises(TranslationError, match="placeholder"):
+                await translator.translate(MENTIONS, source=None, targets=["en"], context=[])
 
-    assert db.query(ProviderCall).one().succeeded is False
+    assert sorted(call.succeeded for call in db.query(ProviderCall).all()) == (
+        [False, True] if mixed_targets else [False]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["generate", "generate_stream", "extract"])
+async def test_openai_accepts_replies_omitting_input_names(db, org, operation: str) -> None:
+    provider = OpenAIProvider(ProviderConfig(name="openai", model="test", api_key_env="UNUSED"))
+    summary = "The budget was discussed."
+    title = "Budget review"
+
+    async def create(*, messages, **kwargs):
+        assert_no_names(messages[-1]["content"])
+        if operation == "generate_stream":
+
+            async def stream():
+                for delta in ("The budget ", "was discussed."):
+                    yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=delta))])
+
+            return stream()
+        content = json.dumps({"title": title}) if operation == "extract" else summary
+        choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason="stop")
+        return SimpleNamespace(choices=[choice], model="test")
+
+    provider._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    prompt = "Айгерим and Петров discussed the budget."
+    if operation == "extract":
+        assert (await provider.extract(prompt, BudgetReview)).title == title
+    elif operation == "generate_stream":
+        assert "".join([chunk async for chunk in provider.generate_stream(prompt)]) == summary
+    else:
+        assert (await provider.generate(prompt)).text == summary
+    assert db.query(ProviderCall).one().succeeded is True
 
 
 @pytest.mark.asyncio

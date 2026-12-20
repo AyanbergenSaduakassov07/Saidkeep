@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from typing import Any
 
@@ -18,6 +19,8 @@ from pydantic import BaseModel
 from ..meetings.egress_log import logged_text_call
 from ..meetings.redaction import PlaceholderError, check_name_placeholders, restore_names, roster_request
 from .languages import language_name
+
+logger = logging.getLogger(__name__)
 
 GOOGLE_URL = "https://translation.googleapis.com/language/translate/v2"
 GOOGLE_KEY_ENV = "GOOGLE_TRANSLATE_API_KEY"
@@ -57,8 +60,20 @@ class GoogleTranslator:
 
     async def translate(self, text: str, *, source: str | None, targets: list[str], context: list[str]) -> dict:
         with roster_request(has_text=bool(text and targets)):
-            results = await asyncio.gather(*(self._one(text, source, t) for t in targets))
-        return dict(zip(targets, results, strict=True))
+            results = await asyncio.gather(*(self._one(text, source, t) for t in targets), return_exceptions=True)
+        translations = {}
+        failures = []
+        for target, result in zip(targets, results, strict=True):
+            if isinstance(result, Exception):
+                logger.warning("Google Translate target %s failed (%s)", target, type(result).__name__)
+                failures.append(result)
+            elif isinstance(result, BaseException):
+                raise result
+            else:
+                translations[target] = result
+        if not translations and failures:
+            raise failures[0]
+        return translations
 
 
 class _Item(BaseModel):

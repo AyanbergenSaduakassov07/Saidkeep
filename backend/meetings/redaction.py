@@ -268,13 +268,14 @@ def _text_fields(value: Any) -> Iterator[str]:
 
 
 def check_name_placeholders(value: Any, mapping: dict[str, str], *, source: str | None = None) -> None:
-    """Require intact request tokens before any provider output is released."""
+    """Reject altered request tokens and enforce exact counts when a source is supplied."""
     if not mapping:
         return
     nonce = next(iter(mapping)).split(":")[1]
     found: Counter[str] = Counter()
     for text in _text_fields(value):
-        found.update(token for token in _PERSON_TOKEN.findall(text) if token in mapping)
+        if source is not None:
+            found.update(token for token in _PERSON_TOKEN.findall(text) if token in mapping)
         residue = _PERSON_TOKEN.sub(lambda match: "" if match.group() in mapping else match.group(), text)
         if nonce in residue.lower():
             raise PlaceholderError("Response contains an altered person placeholder")
@@ -282,8 +283,6 @@ def check_name_placeholders(value: Any, mapping: dict[str, str], *, source: str 
         expected = Counter(token for token in _PERSON_TOKEN.findall(source) if token in mapping)
         if found != expected:
             raise PlaceholderError("Response changed person placeholder occurrences")
-    elif mapping.keys() - found.keys():
-        raise PlaceholderError("Response is missing a person placeholder")
 
 
 def check_extraction_placeholders(schema: type, value: Any, mapping: dict[str, str], *, prompt: str) -> None:
