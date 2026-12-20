@@ -22,7 +22,15 @@ class DraftIn(BaseModel):
     language: str = Field(max_length=10)
 
 
+class SendIn(BaseModel):
+    to: str = Field(max_length=254, pattern=r"^[^\s@<>,;]+@[^\s@<>,;]+$")
+
+
 def _http(exc: followup.FollowupError) -> HTTPException:
+    if isinstance(exc, followup.FollowupUnavailableError):
+        return HTTPException(503, str(exc))
+    if isinstance(exc, followup.FollowupDeliveryError):
+        return HTTPException(502, str(exc))
     if isinstance(exc, followup.FollowupNotFoundError):
         return HTTPException(404, str(exc))
     return HTTPException(409, str(exc))
@@ -38,9 +46,9 @@ async def draft_followup(meeting_id: str, body: DraftIn, db: Session = Depends(r
 
 
 @router.post("/api/followup/{approval_id}/send")
-async def send_followup(approval_id: str, request: Request, db: Session = Depends(request_db)) -> dict:
+async def send_followup(approval_id: str, body: SendIn, request: Request, db: Session = Depends(request_db)) -> dict:
     try:
-        result = followup.send(db, approval_id)
+        result = followup.send(db, approval_id, body.to)
     except followup.FollowupError as exc:
         raise _http(exc) from exc
     request.state.access_event = AccessEvent("export", "approval", approval_id)
