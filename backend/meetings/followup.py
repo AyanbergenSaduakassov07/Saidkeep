@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import smtplib
+import ssl
 from datetime import UTC, datetime
 from email.message import EmailMessage
 
@@ -88,10 +89,15 @@ def _deliver(to: str, text: str) -> None:
     message["Subject"] = "Meeting follow-up"
     message.set_content(text)
     host, port = os.environ["SAIDKEEP_SMTP_HOST"], int(os.environ.get("SAIDKEEP_SMTP_PORT", "465"))
-    client = smtplib.SMTP_SSL(host, port, timeout=10) if port == 465 else smtplib.SMTP(host, port, timeout=10)
+    context = ssl.create_default_context()  # verifies the server certificate and hostname
+    client = (
+        smtplib.SMTP_SSL(host, port, timeout=10, context=context)
+        if port == 465
+        else smtplib.SMTP(host, port, timeout=10)
+    )
     with client as smtp:
         if port != 465:
-            smtp.starttls()
+            smtp.starttls(context=context)
         if username := os.environ.get("SAIDKEEP_SMTP_USER"):
             smtp.login(username, os.environ["SAIDKEEP_SMTP_PASSWORD"])
         smtp.send_message(message)
@@ -187,7 +193,7 @@ def send(db: Session, approval_id: str, to: str) -> dict:
         else:
             try:
                 _deliver(to, row.text)
-            except (OSError, smtplib.SMTPException) as exc:
+            except Exception as exc:  # any failure must release the claim, or later calls report a false 'sent'
                 logger.warning("Follow-up %s not delivered: %s", approval_id, exc)
                 # shortcut: the one delete in append-only agent_runs (a claim with no delivery), so a retry can
                 # claim again; a crash between claim and delivery leaves a stuck claim. Upgrade: a "sending" state.

@@ -67,7 +67,7 @@ class FakeSMTP:
     sent: list = []
     fail = False
 
-    def __init__(self, host, port, timeout=None):
+    def __init__(self, host, port, timeout=None, context=None):
         self.host, self.port = host, port
 
     def __enter__(self):
@@ -76,7 +76,7 @@ class FakeSMTP:
     def __exit__(self, *exc):
         return False
 
-    def starttls(self):
+    def starttls(self, context=None):
         pass
 
     def login(self, user, password):
