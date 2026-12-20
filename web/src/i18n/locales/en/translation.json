@@ -923,7 +923,10 @@
     "translationText": "Translation (required)",
     "tooMany": "At most {{max}} points per link.",
     "copied": "Copied",
-    "copyFailed": "Copy failed, select the link manually."
+    "copyFailed": "Copy failed, select the link manually.",
+    "statusConfirmed": "Confirmed",
+    "statusCommented": "Commented",
+    "sourceLang": "Text language"
   },
   "closed": {
     "locked": "This meeting is closed. An admin can reopen it.",

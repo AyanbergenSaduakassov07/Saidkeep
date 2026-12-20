@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type AgreedSet, ApiError, api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import { utc } from '@/lib/time';
 import { ErrorNotice } from './ErrorNotice';
 import {
@@ -96,7 +97,8 @@ function SetCard({
           {set.confirmations.map((c, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: confirmations have no id
             <li key={index}>
-              <span className="font-medium text-foreground">{c.guest_name}</span> · {c.status}
+              <span className="font-medium text-foreground">{c.guest_name}</span> ·{' '}
+              {t(c.status === 'confirmed' ? 'agreedStaff.statusConfirmed' : 'agreedStaff.statusCommented')}
               {c.comment ? ` · ${c.comment}` : ''}
             </li>
           ))}
@@ -151,16 +153,21 @@ function CreateSet({ meetingId, language }: { meetingId: string; language: strin
   const [picked, setPicked] = useState<Record<string, Extra>>({});
   const [guestUrl, setGuestUrl] = useState<string | null>(null);
   const [copy, setCopy] = useState<'idle' | 'ok' | 'failed'>('idle');
-  const lang = language.split('-')[0];
-  const others = LANGS.filter((l) => l !== lang);
+  const { canWrite } = useSession();
+  // Language the chair item text is actually written in; defaults to the meeting language.
+  const [src, setSrc] = useState(
+    LANGS.includes(language.split('-')[0]) ? language.split('-')[0] : 'en',
+  );
+  const others = LANGS.filter((l) => l !== src);
+  const items = (chair.data?.items ?? []).filter((item) => item.confirmed);
   const create = useMutation({
     mutationFn: () =>
       api.createAgreedSet(
         meetingId,
-        (chair.data?.items ?? [])
+        items
           .filter((item) => item.id in picked)
           .map((item) => ({
-            text: { [lang]: item.text, [picked[item.id].lang]: picked[item.id].text.trim() },
+            text: { [src]: item.text, [picked[item.id].lang]: picked[item.id].text.trim() },
           })),
       ),
     onSuccess: (res) => {
@@ -170,6 +177,18 @@ function CreateSet({ meetingId, language }: { meetingId: string; language: strin
       return queryClient.invalidateQueries({ queryKey: ['agreed-sets', meetingId] });
     },
   });
+  const changeSrc = (l: string) => {
+    setSrc(l);
+    // Translation language may not equal the source language.
+    setPicked((p) =>
+      Object.fromEntries(
+        Object.entries(p).map(([id, x]) => [
+          id,
+          x.lang === l ? { ...x, lang: LANGS.find((o) => o !== l) as string } : x,
+        ]),
+      ),
+    );
+  };
   const setExtra = (id: string, patch: Partial<Extra>) =>
     setPicked((p) => ({ ...p, [id]: { ...p[id], ...patch } }));
   const copyUrl = (url: string) =>
@@ -187,17 +206,32 @@ function CreateSet({ meetingId, language }: { meetingId: string; language: strin
     );
   }
   if (!chair.data) return <p className="text-sm text-muted-foreground">{t('common.loading')}</p>;
-  if (chair.data.closed_at) return null;
-  const items = chair.data.items.filter((item) => item.confirmed);
+  if (chair.data.closed_at || !canWrite) return null;
   if (items.length === 0)
     return <p className="text-sm text-muted-foreground">{t('agreedStaff.noPoints')}</p>;
-  const ticked = Object.values(picked);
+  // Drop ids that vanished after a refetch so they cannot be sent or block `ready`.
+  const ticked = items.filter((item) => item.id in picked).map((item) => picked[item.id]);
   const tooMany = ticked.length > MAX_POINTS;
   const ready = ticked.length > 0 && !tooMany && ticked.every((x) => x.text.trim() !== '');
 
   return (
     <div className="space-y-2 rounded-lg border border-border p-3" data-testid="agreed-create">
       <p className="text-sm text-muted-foreground">{t('agreedStaff.createHint')}</p>
+      <div className="flex items-center gap-2">
+        <Label>{t('agreedStaff.sourceLang')}</Label>
+        <Select value={src} onValueChange={changeSrc}>
+          <SelectTrigger aria-label={t('agreedStaff.sourceLang')} className="w-24">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {LANGS.map((l) => (
+              <SelectItem key={l} value={l}>
+                {l}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
       {items.map((item) => (
         <div key={item.id} className="space-y-1.5">
           <div className="flex items-start gap-3">
