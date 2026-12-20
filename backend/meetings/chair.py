@@ -128,7 +128,7 @@ def confirm(
     actor_id: str | None,
 ) -> ChairItem:
     """Set owner/deadline (either may be omitted if already set) and mark the record confirmed."""
-    for model, kind, owner_col, due_col, text_col in _TRACKED:
+    for model, kind, owner_col, due_col, text_col in _TRACKED:  # noqa: B007 loop vars used after break
         row = db.query(model).filter_by(id=record_id, org_id=org_id, meeting_id=meeting_id).first()
         if row is not None:
             break

@@ -11,6 +11,7 @@ import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 
 const LANGUAGES = ['en', 'ru', 'kk'] as const;
+const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+$/;
 
 /** Maps a failed call to a translated message: 409 = not approved or nothing to follow up, 404 = gone. */
 function useMessage() {
@@ -18,6 +19,8 @@ function useMessage() {
   return (error: unknown) => {
     if (error instanceof ApiError && error.status === 409) return error.message || t('followupLetter.conflict');
     if (error instanceof ApiError && error.status === 404) return t('followupLetter.notFound');
+    if (error instanceof ApiError && error.status === 502) return t('followupLetter.deliveryFailed');
+    if (error instanceof ApiError && error.status === 503) return t('followupLetter.emailNotConfigured');
     return t('followupLetter.failed');
   };
 }
@@ -31,6 +34,9 @@ export function FollowUpLetter({ meetingId, language }: { meetingId: string; lan
     LANGUAGES.includes(language as (typeof LANGUAGES)[number]) ? language : 'en',
   );
   const [name, setName] = useState('');
+  const [to, setTo] = useState('');
+  const recipient = to.trim();
+  const recipientValid = EMAIL_RE.test(recipient) && recipient.length <= 254; // mirrors backend SendIn
   const [approval, setApproval] = useState<Approval | null>(null);
   const [sentAt, setSentAt] = useState<string | null>(null);
 
@@ -64,7 +70,7 @@ export function FollowUpLetter({ meetingId, language }: { meetingId: string; lan
     },
   });
   const send = useMutation({
-    mutationFn: (vars: { id: string }) => api.sendFollowup(vars.id),
+    mutationFn: (vars: { id: string; to: string }) => api.sendFollowup(vars.id, vars.to),
     onSuccess: (result, vars) => {
       if (currentId.current === vars.id) setSentAt(result.sent_at);
     },
@@ -191,14 +197,23 @@ export function FollowUpLetter({ meetingId, language }: { meetingId: string; lan
                 </span>
               </>
             )}
+            <Input
+              type="email"
+              aria-label={t('followupLetter.recipient')}
+              aria-invalid={recipient !== '' && !recipientValid}
+              placeholder={t('followupLetter.recipientPlaceholder')}
+              className="h-8 w-56"
+              value={to}
+              onChange={(event) => setTo(event.target.value)}
+            />
             <Button
               type="button"
               size="sm"
-              disabled={!approved || busy || sentAt !== null}
+              disabled={!approved || busy || sentAt !== null || !recipientValid}
               aria-describedby={!approved ? 'followup-needs-approval' : undefined}
               onClick={() => {
                 resetAll();
-                send.mutate({ id: approval.id });
+                send.mutate({ id: approval.id, to: recipient });
               }}
             >
               <Send aria-hidden="true" />
@@ -209,6 +224,9 @@ export function FollowUpLetter({ meetingId, language }: { meetingId: string; lan
                 {t('followupLetter.needsApproval')}</span>
             )}
           </div>
+          {recipient !== '' && !recipientValid && (
+            <p className="text-xs text-destructive">{t('followupLetter.recipientInvalid')}</p>
+          )}
           {sentAt && (
             <output className="block text-sm text-muted-foreground">
               {t('followupLetter.sent', { date: new Date(sentAt).toLocaleString() })}

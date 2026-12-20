@@ -33,14 +33,16 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   }
   if (session.data?.authenticated) return <>{children}</>;
-  return <LoginScreen />;
+  return <LoginScreen teams={session.data?.teams === true} />;
 }
 
-function LoginScreen() {
+function LoginScreen({ teams }: { teams: boolean }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [key, setKey] = useState('');
   const [visible, setVisible] = useState(false);
+  const [organization, setOrganization] = useState('');
+  const [email, setEmail] = useState('');
 
   const login = useMutation({
     mutationFn: api.login,
@@ -49,12 +51,16 @@ function LoginScreen() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (key.trim()) login.mutate(key.trim());
+    if (teams) {
+      if (organization.trim() && email.trim() && key) {
+        login.mutate({ organization: organization.trim(), email: email.trim(), password: key });
+      }
+    } else if (key.trim()) login.mutate({ api_key: key.trim() });
   };
 
   const error = login.error
     ? login.error instanceof ApiError && login.error.status === 401
-      ? t('auth.wrongKey')
+      ? t(teams ? 'auth.wrongCredentials' : 'auth.wrongKey')
       : t('auth.unreachable')
     : null;
 
@@ -71,14 +77,38 @@ function LoginScreen() {
         </div>
         <p className="text-sm text-muted-foreground">{t('auth.prompt')}</p>
 
+        {teams && (
+          <>
+            <div className="space-y-1.5">
+              <Label htmlFor="org">{t('auth.organization')}</Label>
+              <Input
+                id="org"
+                autoComplete="organization"
+                autoFocus
+                value={organization}
+                onChange={(event) => setOrganization(event.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="email">{t('auth.email')}</Label>
+              <Input
+                id="email"
+                type="email"
+                autoComplete="username"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </div>
+          </>
+        )}
         <div className="space-y-1.5">
-          <Label htmlFor="api-key">{t('auth.keyLabel')}</Label>
+          <Label htmlFor="api-key">{teams ? t('auth.password') : t('auth.keyLabel')}</Label>
           <div className="relative">
             <Input
               id="api-key"
               type={visible ? 'text' : 'password'}
               autoComplete="current-password"
-              autoFocus
+              autoFocus={!teams}
               className="pr-11"
               value={key}
               onChange={(event) => setKey(event.target.value)}
@@ -105,7 +135,13 @@ function LoginScreen() {
           </p>
         )}
 
-        <Button type="submit" className="w-full" disabled={login.isPending || !key.trim()}>
+        <Button
+          type="submit"
+          className="w-full"
+          disabled={
+            login.isPending || !key.trim() || (teams && !(organization.trim() && email.trim()))
+          }
+        >
           {login.isPending ? (
             <Loader2 aria-hidden="true" className="size-4 animate-spin" />
           ) : (

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NavLink, Outlet } from 'react-router-dom';
 import { ALL_LANGUAGE_CODES, languageName, SUPPORTED_LANGUAGES } from '@/i18n';
+import { useSession } from '@/lib/session';
 import { THEME_CHOICES, useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
@@ -18,20 +19,24 @@ const SECTIONS = [
 /** Settings frame: section tabs above whichever settings page is open. */
 export function SettingsLayout() {
   const { t } = useTranslation();
+  const { isAdmin } = useSession();
   return (
     <div>
       <div className="mx-auto max-w-4xl px-6 pt-8">
         <h1 className="font-display text-3xl font-semibold tracking-tight">
           {t('settings.title')}
         </h1>
-        <nav aria-label={t('settings.title')} className="mt-4 flex gap-1 border-b border-border">
-          {SECTIONS.map(({ to, labelKey }) => (
+        <nav
+          aria-label={t('settings.title')}
+          className="mt-4 flex gap-1 overflow-x-auto border-b border-border"
+        >
+          {SECTIONS.filter(({ to }) => isAdmin || to !== 'audit').map(({ to, labelKey }) => (
             <NavLink
               key={to}
               to={to}
               className={({ isActive }) =>
                 cn(
-                  '-mb-px border-b-2 px-3 py-2 text-sm font-medium',
+                  '-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium',
                   isActive
                     ? 'border-foreground text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground',

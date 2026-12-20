@@ -2,13 +2,18 @@
 """Follow-up agent: draft a letter to the counterparty after a negotiation; it is sent only once a human approves.
 
 The draft is an ``Approval`` (artifact_type ``followup``) so the existing review/approve routes gate it.
-No email connector exists yet, so ``send`` records a ``sent`` agent run and returns the rendered message.
+``send`` claims the unique ``sent`` agent run first, then delivers over SMTP (``SAIDKEEP_SMTP_*``, shared with
+magic links); a failed delivery releases the claim so the send can be retried.
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import smtplib
+import ssl
 from datetime import UTC, datetime
+from email.message import EmailMessage
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -51,6 +56,51 @@ class FollowupError(ValueError):
 
 class FollowupNotFoundError(FollowupError):
     """Unknown meeting, counterparty or follow-up draft."""
+
+
+class FollowupUnavailableError(FollowupError):
+    """No SMTP relay is configured."""
+
+
+class FollowupDeliveryError(FollowupError):
+    """The SMTP relay refused or could not be reached."""
+
+
+def validate_smtp_config() -> None:
+    """Fail fast at startup on a half-set SMTP config. Nothing set means sending is simply unavailable."""
+    if not (os.environ.get("SAIDKEEP_SMTP_HOST") or os.environ.get("SAIDKEEP_SMTP_FROM")):
+        return
+    if not (os.environ.get("SAIDKEEP_SMTP_HOST") and os.environ.get("SAIDKEEP_SMTP_FROM")):
+        raise ValueError("Set both SAIDKEEP_SMTP_HOST and SAIDKEEP_SMTP_FROM, or neither.")
+    if bool(os.environ.get("SAIDKEEP_SMTP_USER")) != bool(os.environ.get("SAIDKEEP_SMTP_PASSWORD")):
+        raise ValueError("Configure both SAIDKEEP_SMTP_USER and SAIDKEEP_SMTP_PASSWORD, or neither.")
+    if (
+        not os.environ.get("SAIDKEEP_SMTP_PORT", "465").isdigit()
+        or not 1 <= int(os.environ.get("SAIDKEEP_SMTP_PORT", "465")) <= 65535
+    ):
+        raise ValueError("SAIDKEEP_SMTP_PORT must be between 1 and 65535.")
+
+
+def _deliver(to: str, text: str) -> None:
+    """Port 465 is implicit TLS; any other port must upgrade with STARTTLS (never plaintext)."""
+    message = EmailMessage()
+    message["From"] = os.environ["SAIDKEEP_SMTP_FROM"]
+    message["To"] = to
+    message["Subject"] = "Meeting follow-up"
+    message.set_content(text)
+    host, port = os.environ["SAIDKEEP_SMTP_HOST"], int(os.environ.get("SAIDKEEP_SMTP_PORT", "465"))
+    context = ssl.create_default_context()  # verifies the server certificate and hostname
+    client = (
+        smtplib.SMTP_SSL(host, port, timeout=10, context=context)
+        if port == 465
+        else smtplib.SMTP(host, port, timeout=10)
+    )
+    with client as smtp:
+        if port != 465:
+            smtp.starttls(context=context)
+        if username := os.environ.get("SAIDKEEP_SMTP_USER"):
+            smtp.login(username, os.environ["SAIDKEEP_SMTP_PASSWORD"])
+        smtp.send_message(message)
 
 
 def _facts(db: Session, org_id: str, meeting_id: str, entity_id: str, language: str) -> tuple[list[str], list[str]]:
@@ -112,13 +162,15 @@ async def draft(db: Session, org_id: str, meeting_id: str, entity_id: str, langu
 
 def _sent_run(db: Session, approval_id: str) -> AgentRun | None:
     return db.scalar(
-        select(AgentRun).where(AgentRun.agent == AGENT, AgentRun.action == "sent", AgentRun.trigger_id == approval_id)
+        select(AgentRun)
+        .where(AgentRun.agent == AGENT, AgentRun.action == "sent", AgentRun.trigger_id == approval_id)
         .order_by(AgentRun.created_at, AgentRun.id)
     )
 
 
-def send(db: Session, approval_id: str) -> dict:
-    """Send an approved draft once. A repeat call returns the same message without a second send."""
+def send(db: Session, approval_id: str, to: str) -> dict:
+    """Email an approved draft once. The unique ``sent`` run is claimed before delivery, so a repeat or
+    concurrent call returns the same message without a second email."""
     row = db.get(Approval, approval_id)
     if row is None or row.artifact_type != ARTIFACT:
         raise FollowupNotFoundError("Follow-up draft not found")
@@ -126,17 +178,29 @@ def send(db: Session, approval_id: str) -> dict:
         raise FollowupError("The follow-up must be approved by a person before it is sent")
     prior = _sent_run(db, approval_id)
     if prior is None:
-        # shortcut: no email connector yet, so "sent" is recorded and the message returned; wire a sender here.
-        prior = agent_runs.record_run(
+        if not (os.environ.get("SAIDKEEP_SMTP_HOST") and os.environ.get("SAIDKEEP_SMTP_FROM")):
+            raise FollowupUnavailableError("Email is not configured on this server")
+        claim = agent_runs.record_run(
             db, row.org_id, AGENT, "sent", trigger_kind="approval", trigger_id=approval_id, approver_id=row.approver_id
         )
         try:
             db.commit()
-        except IntegrityError:  # a concurrent sender claimed the unique "sent" slot first
+        except IntegrityError:  # a concurrent sender holds the unique "sent" slot; it delivers, we do not
             db.rollback()
             prior = _sent_run(db, approval_id)
             if prior is None:
                 raise
+        else:
+            try:
+                _deliver(to, row.text)
+            except Exception as exc:  # any failure must release the claim, or later calls report a false 'sent'
+                logger.warning("Follow-up %s not delivered: %s", approval_id, exc)
+                # shortcut: the one delete in append-only agent_runs (a claim with no delivery), so a retry can
+                # claim again; a crash between claim and delivery leaves a stuck claim. Upgrade: a "sending" state.
+                db.delete(claim)
+                db.commit()
+                raise FollowupDeliveryError("The email could not be delivered; try again later") from exc
+            prior = claim
     sent_at = prior.created_at or datetime.now(UTC)
     return {
         "approval_id": row.id,

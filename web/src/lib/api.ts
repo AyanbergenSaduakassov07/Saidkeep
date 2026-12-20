@@ -673,7 +673,8 @@ export const api = {
     sendJson<GlossaryTerm>('PUT', `/api/glossary/${encodeURIComponent(id)}`, { term, aliases }),
   deleteGlossaryTerm: (id: string) => request<void>(`/api/glossary/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getSession: () => get<Session>('/api/session'),
-  login: (apiKey: string) => sendJson<void>('POST', '/api/session', { api_key: apiKey }),
+  login: (body: { api_key: string } | { organization: string; email: string; password: string }) =>
+    sendJson<void>('POST', '/api/session', body),
   logout: () => request<void>('/api/session', { method: 'DELETE' }),
 
   listMeetings: () => get<MeetingSummary[]>('/api/meetings'),
@@ -736,6 +737,7 @@ export const api = {
   },
   getMyWork: (owner?: string) =>
     get<MyWork>(`/api/my-work${owner ? `?${new URLSearchParams({ owner })}` : ''}`),
+  getPeople: () => get<Pick<MyWorkPerson, 'id' | 'name' | 'is_active'>[]>('/api/people'),
   search: (q: string) => get<SearchHit[]>(`/api/search?${new URLSearchParams({ q })}`),
   getLedgerEvents: (kind: LedgerKind, id: string) =>
     get<LedgerEvent[]>(`/api/ledger/${kind}/${encodeURIComponent(id)}/events`),
@@ -803,11 +805,11 @@ export const api = {
       entity_id: entityId,
       language,
     }),
-  sendFollowup: (approvalId: string) =>
+  sendFollowup: (approvalId: string, to: string) =>
     sendJson<{ message: string; language: string; sent_at: string; approved_by: string | null }>(
       'POST',
       `/api/followup/${encodeURIComponent(approvalId)}/send`,
-      {},
+      { to },
     ),
   ask: (id: string, question: string) =>
     sendJson<AskResponse>('POST', `/api/meetings/${id}/ask`, { question }),

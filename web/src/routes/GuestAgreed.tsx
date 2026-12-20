@@ -178,7 +178,7 @@ export function GuestAgreed() {
             {t(notice.key)}
           </p>
         )}
-        {stale && <p role="status" className="text-xs text-muted-foreground">{t('guestAgreed.refreshFailed')}</p>}
+        {stale && <output className="block text-xs text-muted-foreground">{t('guestAgreed.refreshFailed')}</output>}
       </div>
       {view.points.length === 0 && <p>{t('guestAgreed.empty')}</p>}
       <ol className="space-y-4">

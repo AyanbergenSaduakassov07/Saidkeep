@@ -414,7 +414,11 @@
     "wrongKey": "That key doesn't match this workspace. Ask your administrator for the current key.",
     "unreachable": "Could not reach the server. Try again.",
     "showKey": "Show key",
-    "hideKey": "Hide key"
+    "hideKey": "Hide key",
+    "organization": "Organization",
+    "email": "Email",
+    "password": "Password",
+    "wrongCredentials": "Invalid organization, email or password."
   },
   "consent": {
     "titleLabel": "Title",
@@ -851,7 +855,12 @@
     "reviewerName": "Reviewer name",
     "reviewerHint": "Must match your signed-in name if you are signed in.",
     "newLetter": "New letter",
-    "entitiesFailed": "Could not load counterparties."
+    "entitiesFailed": "Could not load counterparties.",
+    "recipient": "Recipient email",
+    "recipientPlaceholder": "name@company.com",
+    "recipientInvalid": "Enter a valid email address.",
+    "deliveryFailed": "Delivery failed. The letter was not sent; try again.",
+    "emailNotConfigured": "Email sending is not configured on this server."
   },
   "chair": {
     "title": "Chair",

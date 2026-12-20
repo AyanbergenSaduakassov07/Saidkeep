@@ -202,6 +202,9 @@ async def _run_startup(application: FastAPI) -> None:
 
     with database.new_session() as db:
         load_org_redaction(db)
+    from .meetings.followup import validate_smtp_config
+
+    validate_smtp_config()
     if auth.teams_enabled():
         from .meetings.magic_links import validate_magic_link_config
 
