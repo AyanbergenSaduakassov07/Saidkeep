@@ -25,6 +25,7 @@ import logging
 import random
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -191,6 +192,14 @@ class LLMProvider(ABC):
         from .router import enforce
 
         enforce(task, host_of(self.config.base_url, default=getattr(self, "_default_host", lambda: None)()))
+
+    def text_call(self, task: str, texts: list[str]) -> AbstractContextManager[tuple[list[str], dict[str, str]]]:
+        """Open an audited call, returning protected inputs and a local recovery map."""
+        from ..meetings.egress_log import logged_text_call
+        from .router import _provider_host
+
+        model = (self.config.embedding_model or self.config.model) if task == "embed" else self.config.model
+        return logged_text_call(self.config.name, task, texts=texts, endpoint_host=_provider_host(self), model=model)
 
     def resolved_max_tokens(self, override: int | None) -> int:
         """Every call sends an explicit token ceiling — never the API default."""

@@ -52,6 +52,7 @@ def default_config() -> ProviderConfig:
         name="anthropic",
         model=os.environ.get("ANTHROPIC_MODEL", DEFAULT_MODEL),
         api_key_env="ANTHROPIC_API_KEY",
+        base_url=validate_inference_base_url(os.environ.get("ANTHROPIC_BASE_URL") or None, provider="anthropic"),
         max_tokens=int(os.environ.get("ANTHROPIC_MAX_TOKENS", DEFAULT_MAX_TOKENS)),
         # No embeddings endpoint. Pair with an embedding-capable provider
         # rather than pretending otherwise — speaker and topic retrieval
@@ -110,15 +111,10 @@ class AnthropicProvider(LLMProvider):
         if not self.is_configured():
             raise ProviderError(f"{self.config.api_key_env} is not set.")
 
-        # base_url is passed explicitly, even when it is None. The Anthropic
-        # SDK reads ANTHROPIC_BASE_URL from the environment on its own, so
-        # leaving it out did not mean "use the default" — it meant "use
-        # whatever the environment says, unchecked". Since anthropic is the
-        # DEFAULT provider, that left the inference-host allowlist bypassed on
-        # the path most deployments actually take.
+        # The SDK must use the same destination that the policy router checked.
         self._client = AsyncAnthropic(
             timeout=self.config.timeout_seconds,
-            base_url=validate_inference_base_url(os.environ.get("ANTHROPIC_BASE_URL") or None, provider="anthropic"),
+            base_url=self.config.base_url or "https://api.anthropic.com",
         )
         return self._client
 
@@ -169,19 +165,21 @@ class AnthropicProvider(LLMProvider):
         max_tokens: int | None = None,
         temperature: float | None = None,
     ) -> Completion:
-        self.guard("answer")
-        client = self._get_client()
-        kwargs = self._request_kwargs(max_tokens, temperature)
-        if system:
-            kwargs["system"] = system
+        from ...meetings.redaction import restore_names
 
-        async def _call():
-            try:
-                return await client.messages.create(messages=[{"role": "user", "content": prompt}], **kwargs)
-            except Exception as exc:
-                raise self._wrap_error(exc) from exc
+        with self.text_call("answer", [prompt, system or ""]) as ((prompt, system), names):
+            client = self._get_client()
+            kwargs = self._request_kwargs(max_tokens, temperature)
+            if system:
+                kwargs["system"] = system
 
-        response = await retry_with_backoff(_call, description="anthropic.generate")
+            async def _call():
+                try:
+                    return await client.messages.create(messages=[{"role": "user", "content": prompt}], **kwargs)
+                except Exception as exc:
+                    raise self._wrap_error(exc) from exc
+
+            response = await retry_with_backoff(_call, description="anthropic.generate")
 
         if getattr(response, "stop_reason", None) == "refusal":
             details = getattr(response, "stop_details", None)
@@ -189,7 +187,7 @@ class AnthropicProvider(LLMProvider):
             raise ProviderError(f"Anthropic declined the request (category={category}).")
 
         text = "".join(block.text for block in response.content if block.type == "text")
-        return Completion(text=text, model=response.model, usage=self._usage(response))
+        return Completion(text=restore_names(text, names), model=response.model, usage=self._usage(response))
 
     async def extract(
         self,
@@ -199,31 +197,33 @@ class AnthropicProvider(LLMProvider):
         system: str | None = None,
         max_tokens: int | None = None,
     ) -> TModel:
-        self.guard("extract")
-        client = self._get_client()
-        kwargs = self._request_kwargs(max_tokens, None)
-        if system:
-            kwargs["system"] = system
+        from ...meetings.redaction import restore_name_values
 
-        tool = {
-            "name": EXTRACT_TOOL_NAME,
-            "description": schema.__doc__ or f"Record the extracted {schema.__name__}.",
-            "input_schema": _strict_schema(schema),
-            "strict": True,
-        }
+        with self.text_call("extract", [prompt, system or ""]) as ((prompt, system), names):
+            client = self._get_client()
+            kwargs = self._request_kwargs(max_tokens, None)
+            if system:
+                kwargs["system"] = system
 
-        async def _call():
-            try:
-                return await client.messages.create(
-                    messages=[{"role": "user", "content": prompt}],
-                    tools=[tool],
-                    tool_choice={"type": "tool", "name": EXTRACT_TOOL_NAME},
-                    **kwargs,
-                )
-            except Exception as exc:
-                raise self._wrap_error(exc) from exc
+            tool = {
+                "name": EXTRACT_TOOL_NAME,
+                "description": schema.__doc__ or f"Record the extracted {schema.__name__}.",
+                "input_schema": _strict_schema(schema),
+                "strict": True,
+            }
 
-        response = await retry_with_backoff(_call, description="anthropic.extract")
+            async def _call():
+                try:
+                    return await client.messages.create(
+                        messages=[{"role": "user", "content": prompt}],
+                        tools=[tool],
+                        tool_choice={"type": "tool", "name": EXTRACT_TOOL_NAME},
+                        **kwargs,
+                    )
+                except Exception as exc:
+                    raise self._wrap_error(exc) from exc
+
+            response = await retry_with_backoff(_call, description="anthropic.extract")
 
         for block in response.content:
             if block.type == "tool_use" and block.name == EXTRACT_TOOL_NAME:
@@ -234,24 +234,15 @@ class AnthropicProvider(LLMProvider):
                 if isinstance(payload, str):
                     payload = json.loads(payload)
                 try:
-                    return schema.model_validate(payload)
+                    return schema.model_validate(restore_name_values(payload, names))
                 except ValidationError as exc:
                     raise ProviderError(f"Extraction did not satisfy {schema.__name__}: {exc}") from exc
 
         raise ProviderError(f"Anthropic returned no {EXTRACT_TOOL_NAME} tool call.")
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        from ...meetings.egress_log import host_of, logged_call
-
-        with logged_call(
-            self.config.name,
-            "embed",
-            model=self.config.embedding_model or self.config.model,
-            endpoint_host=host_of(self.config.base_url, default=self._default_host()),
-            texts=texts,
-            task="embed",
-        ):
-            return await self._embed(texts)
+        with self.text_call("embed", texts) as (protected, _):
+            return await self._embed(protected)
 
     def _default_host(self) -> str:
         return "api.openai.com" if self.config.name == "openai" else "api.anthropic.com"
