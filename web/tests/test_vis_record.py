@@ -38,18 +38,22 @@ def test_header_breadcrumb_status_and_actions(page: Page) -> None:
 
 
 def test_tabs_track_scroll_and_jump(page: Page) -> None:
+    page.emulate_media(reduced_motion="reduce")
     open_record(page)
+    # The Risks link renders before its cards load and shift the anchor.
+    expect(page.locator('#risks [data-testid="item-card"]').first).to_be_attached()
     summary = page.get_by_test_id("tab-summary")
     expect(summary).to_have_attribute("aria-current", "location")
     page.get_by_test_id("tab-risks").click()
     expect(page.get_by_test_id("tab-risks")).to_have_attribute(
         "aria-current", "location"
     )
-    # Scrolling back to the top hands the thumb back to Summary (scroll-spy).
+    expect(page.locator("#record-heading-risks")).to_be_in_viewport()
+    scroller = page.get_by_test_id("record-scroll")
+    # The click temporarily pauses scroll-spy. Return from a real scroll offset.
     page.wait_for_timeout(800)
-    page.get_by_test_id("record-scroll").evaluate(
-        "(el) => el.scrollTo({ top: 0, behavior: 'instant' })"
-    )
+    assert scroller.evaluate("(el) => el.scrollTop") > 0
+    scroller.evaluate("(el) => el.scrollTo({ top: 0, behavior: 'instant' })")
     expect(summary).to_have_attribute("aria-current", "location")
     expect(page.locator("#topics")).to_have_count(0)  # no topics in this record
 
