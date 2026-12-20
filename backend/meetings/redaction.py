@@ -40,6 +40,10 @@ import logging
 import os
 import re
 import secrets
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -162,9 +166,17 @@ def redact(text: str, *, config: RedactionConfig | None = None) -> RedactionResu
     return RedactionResult(text=redacted, counts=counts)
 
 
-# shortcut: match capitalised roster names with short suffixes, add local NER for unlisted names.
+# shortcut: match roster tokens and common suffixes, add local NER for unlisted names.
 # Provider singletons lack org context, so the roster is the union across orgs.
 _NAME_MIN_LEN = 3
+_CYRILLIC = re.compile(r"[а-яёәғқңөұүіһ]", re.IGNORECASE)  # noqa: RUF001
+_CYRILLIC_SUFFIX = (
+    r"(?:(?:ович|евич|овна|евна|ич|ична)(?:а|у|ем|е|ы|ой|ою)?"  # noqa: RUF001
+    r"|(?:лар|лер|дар|дер|тар|тер)(?:дың|дің|ға|ге|ды|ді|да|де|дан|ден|мен)?"  # noqa: RUF001
+    r"|(?:нікі|дікі|тікі)|\w{0,3})"
+)
+_request_pattern: ContextVar[tuple[re.Pattern[str] | None] | None] = ContextVar("roster_pattern", default=None)
+_PERSON_TOKEN = re.compile(r"\[person:[0-9a-f]{16}:\d+\]")
 
 
 def _name_pattern() -> re.Pattern[str] | None:
@@ -175,17 +187,36 @@ def _name_pattern() -> re.Pattern[str] | None:
             token
             for (name,) in db.query(User.full_name)
             for token in re.split(r"[\s,.]+", name or "")
-            if len(token) >= _NAME_MIN_LEN and token[0].isupper()
+            if len(token) >= _NAME_MIN_LEN and (token[0].isupper() or _CYRILLIC.search(token))
         }
     if not tokens:
         return None
-    alternation = "|".join(re.escape(token) for token in sorted(tokens, key=len, reverse=True))
-    return re.compile(rf"(?<!\w)(?:{alternation})\w{{0,3}}(?!\w)")
+    cyrillic = sorted((token for token in tokens if _CYRILLIC.search(token)), key=lambda t: (-len(t), t))
+    other = sorted(tokens.difference(cyrillic), key=lambda t: (-len(t), t))
+    branches = []
+    if cyrillic:
+        names = "|".join(map(re.escape, cyrillic))
+        branches.append(rf"(?i:(?:{names}){_CYRILLIC_SUFFIX})")
+    if other:
+        names = "|".join(map(re.escape, other))
+        branches.append(rf"(?:{names})\w{{0,3}}")
+    return re.compile(rf"(?<!\w)(?:{'|'.join(branches)})(?!\w)")
+
+
+@contextmanager
+def roster_request(*, has_text: bool) -> Iterator[None]:
+    """Share a fresh roster snapshot across the outbound calls for one request."""
+    token = _request_pattern.set((_name_pattern() if has_text else None,))
+    try:
+        yield
+    finally:
+        _request_pattern.reset(token)
 
 
 def redact_name_batch(texts: list[str], *, reversible: bool = True) -> tuple[list[str], dict[str, str], int]:
     """Mask roster names consistently across one request and count replacements."""
-    pattern = _name_pattern() if any(texts) else None
+    cached = _request_pattern.get()
+    pattern = (cached[0] if cached is not None else _name_pattern()) if any(texts) else None
     if pattern is None:
         return texts, {}, 0
 
@@ -217,7 +248,53 @@ def restore_names(text: str, mapping: dict[str, str]) -> str:
     """Restore only placeholders generated for this call."""
     if not mapping:
         return text
-    return re.sub(r"\[person:[0-9a-f]{16}:\d+\]", lambda m: mapping.get(m.group(), m.group()), text)
+    return _PERSON_TOKEN.sub(lambda m: mapping.get(m.group(), m.group()), text)
+
+
+class PlaceholderError(ValueError):
+    """The response lost or altered a person placeholder."""
+
+
+def _text_fields(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _text_fields(item)
+    elif isinstance(value, dict):
+        yield from value.keys()
+        for item in value.values():
+            yield from _text_fields(item)
+
+
+def check_name_placeholders(value: Any, mapping: dict[str, str], *, source: str | None = None) -> None:
+    """Require intact request tokens before any provider output is released."""
+    if not mapping:
+        return
+    nonce = next(iter(mapping)).split(":")[1]
+    found: Counter[str] = Counter()
+    for text in _text_fields(value):
+        found.update(token for token in _PERSON_TOKEN.findall(text) if token in mapping)
+        residue = _PERSON_TOKEN.sub(lambda match: "" if match.group() in mapping else match.group(), text)
+        if nonce in residue.lower():
+            raise PlaceholderError("Response contains an altered person placeholder")
+    if source is not None:
+        expected = Counter(token for token in _PERSON_TOKEN.findall(source) if token in mapping)
+        if found != expected:
+            raise PlaceholderError("Response changed person placeholder occurrences")
+    elif mapping.keys() - found.keys():
+        raise PlaceholderError("Response is missing a person placeholder")
+
+
+def check_extraction_placeholders(schema: type, value: Any, mapping: dict[str, str], *, prompt: str) -> None:
+    """Let an extraction schema specify which input fields it copies."""
+    if not mapping:
+        return
+    check = getattr(schema, "check_extraction_placeholders", None)
+    if check is not None:
+        check(value, mapping, prompt=prompt)
+    else:
+        check_name_placeholders(value, mapping)
 
 
 def restore_name_values(value: Any, mapping: dict[str, str]) -> Any:

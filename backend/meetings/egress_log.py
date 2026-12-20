@@ -172,14 +172,18 @@ def logged_text_call(
     model: str | None = None,
 ) -> Iterator[tuple[list[str], dict[str, str]]]:
     """Enforce routing and yield the only text that should reach the provider."""
-    from .redaction import redact_name_batch
+    from ..ai.base import ProviderError
+    from .redaction import PlaceholderError, redact_name_batch
 
     with logged_call(provider, task, model=model, endpoint_host=endpoint_host, texts=texts, task=task) as call:
         if not call.is_cloud:
             yield texts, {}
             return
         protected, mapping, count = redact_name_batch(texts, reversible=task != "embed")
-        call.redaction_enabled = True
+        call.redaction_enabled = call.redaction_enabled or count > 0
         call.redactions_applied = count
         call.characters_sent = sum(map(len, protected))
-        yield protected, mapping
+        try:
+            yield protected, mapping
+        except PlaceholderError as exc:
+            raise ProviderError(str(exc)) from exc

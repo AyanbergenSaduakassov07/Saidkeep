@@ -165,7 +165,7 @@ class OpenAIProvider(LLMProvider):
         max_tokens: int | None = None,
         temperature: float | None = None,
     ) -> Completion:
-        from ...meetings.redaction import restore_names
+        from ...meetings.redaction import check_name_placeholders, restore_names
 
         with self.text_call("answer", [prompt, system or ""]) as ((prompt, system), names):
             client = self._get_client()
@@ -183,8 +183,9 @@ class OpenAIProvider(LLMProvider):
 
             response = await retry_with_backoff(_call, description="openai.generate")
 
-        text = self._first_choice(response, "generate").message.content or ""
-        return Completion(text=restore_names(text, names), model=response.model, usage=self._usage(response))
+            text = self._first_choice(response, "generate").message.content or ""
+            check_name_placeholders(text, names)
+            return Completion(text=restore_names(text, names), model=response.model, usage=self._usage(response))
 
     async def generate_stream(
         self,
@@ -194,7 +195,7 @@ class OpenAIProvider(LLMProvider):
         max_tokens: int | None = None,
         temperature: float | None = None,
     ) -> AsyncIterator[str]:
-        from ...meetings.redaction import restore_names
+        from ...meetings.redaction import check_name_placeholders, restore_names
 
         with self.text_call("answer", [prompt, system or ""]) as ((prompt, system), names):
             client = self._get_client()
@@ -213,26 +214,20 @@ class OpenAIProvider(LLMProvider):
 
             # Only opening the stream is retried; a stream that breaks midway cannot be replayed.
             stream = await retry_with_backoff(_open, description="openai.generate_stream")
-            pending = ""
+            buffered = []
             try:
                 async for chunk in stream:
                     delta = chunk.choices[0].delta.content if chunk.choices else None
-                    if not delta:
-                        continue
-                    pending += delta
-                    bracket = pending.rfind("[")
-                    trailing = pending[bracket:] if bracket >= 0 else ""
-                    if trailing and not trailing.endswith("]") and any(token.startswith(trailing) for token in names):
-                        if bracket:
-                            yield restore_names(pending[:bracket], names)
-                            pending = pending[bracket:]
-                        continue
-                    yield restore_names(pending, names)
-                    pending = ""
-                if pending:
-                    yield restore_names(pending, names)
+                    if delta and names:
+                        buffered.append(delta)
+                    elif delta:
+                        yield delta
             except Exception as exc:
                 raise self._wrap_error(exc) from exc
+            if names:
+                text = "".join(buffered)
+                check_name_placeholders(text, names)
+                yield restore_names(text, names)
 
     @staticmethod
     def _first_choice(response, operation: str):
@@ -261,7 +256,7 @@ class OpenAIProvider(LLMProvider):
         system: str | None = None,
         max_tokens: int | None = None,
     ) -> TModel:
-        from ...meetings.redaction import restore_name_values
+        from ...meetings.redaction import check_extraction_placeholders, restore_name_values
 
         with self.text_call("extract", [prompt, system or ""]) as ((prompt, system), names):
             client = self._get_client()
@@ -280,22 +275,23 @@ class OpenAIProvider(LLMProvider):
 
             response = await retry_with_backoff(_call, description="openai.extract")
 
-        choice = self._first_choice(response, "extract")
-        if choice.finish_reason == "length":
-            raise ProviderError(
-                f"Extraction hit the {self.resolved_max_tokens(max_tokens)}-token ceiling and was truncated."
-            )
+            choice = self._first_choice(response, "extract")
+            if choice.finish_reason == "length":
+                raise ProviderError(
+                    f"Extraction hit the {self.resolved_max_tokens(max_tokens)}-token ceiling and was truncated."
+                )
 
-        content = choice.message.content or ""
-        try:
-            payload = self._parse_json(content)
-        except json.JSONDecodeError as exc:
-            raise ProviderError(f"Extraction returned non-JSON content: {exc}") from exc
+            content = choice.message.content or ""
+            try:
+                payload = self._parse_json(content)
+            except json.JSONDecodeError as exc:
+                raise ProviderError(f"Extraction returned non-JSON content: {exc}") from exc
 
-        try:
-            return schema.model_validate(restore_name_values(payload, names))
-        except ValidationError as exc:
-            raise ProviderError(f"Extraction did not satisfy {schema.__name__}: {exc}") from exc
+            check_extraction_placeholders(schema, payload, names, prompt=prompt)
+            try:
+                return schema.model_validate(restore_name_values(payload, names))
+            except ValidationError as exc:
+                raise ProviderError(f"Extraction did not satisfy {schema.__name__}: {exc}") from exc
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         with self.text_call("embed", texts) as (protected, _):

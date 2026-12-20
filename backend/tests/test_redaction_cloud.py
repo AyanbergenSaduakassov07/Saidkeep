@@ -124,12 +124,21 @@ async def test_embedding_redacts_names_but_loopback_receives_originals(db, org):
 
 
 @pytest.mark.asyncio
-async def test_google_translate_only_receives_placeholders(db, org):
+async def test_google_translate_only_receives_placeholders(db, org, monkeypatch):
     import httpx
 
     from backend.live.translate import GoogleTranslator
+    from backend.meetings import redaction
 
     router.set_policy(db, org.id, "translate", router.CLOUD_ALLOWED)
+    load_roster = redaction._name_pattern
+    lookups = []
+
+    def load_once():
+        lookups.append(True)
+        return load_roster()
+
+    monkeypatch.setattr(redaction, "_name_pattern", load_once)
 
     def handle(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
@@ -138,11 +147,17 @@ async def test_google_translate_only_receives_placeholders(db, org):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
         translator = GoogleTranslator(api_key="test", client=client)
+        assert await translator.translate(MENTIONS, source=None, targets=["en", "ru"], context=[]) == {
+            "en": MENTIONS,
+            "ru": MENTIONS,
+        }
+        assert len(lookups) == 1
         assert await translator.translate(MENTIONS, source=None, targets=["en"], context=[]) == {"en": MENTIONS}
+        assert len(lookups) == 2
 
-    call = db.query(ProviderCall).one()
-    assert call.is_cloud and call.redaction_enabled
-    assert call.redactions_applied == 6
+    calls = db.query(ProviderCall).all()
+    assert len(calls) == 3
+    assert all(call.is_cloud and call.redaction_enabled and call.redactions_applied == 6 for call in calls)
 
 
 @pytest.mark.asyncio
@@ -161,3 +176,121 @@ async def test_cloud_call_stops_when_roster_lookup_fails(db, org, monkeypatch):
     monkeypatch.setattr(provider, "_get_client", unexpected_client)
     with pytest.raises(RuntimeError, match="roster unavailable"):
         await provider.generate(MENTIONS)
+
+
+@pytest.mark.parametrize(
+    "surface", ["Айгеримдікі", "Айгеримдерге", "Петровтардың", "Иванович", "Ивановна", "ИВАН", "иван"]
+)
+def test_roster_matches_inflected_names(db, org, surface: str) -> None:
+    from backend.meetings.redaction import redact_names
+
+    protected, names = redact_names(surface)
+    assert names == {protected: surface}
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_audit_records_redaction_state_for_unknown_host(db, org, monkeypatch, enabled: bool) -> None:
+    from backend.meetings.egress_log import logged_text_call
+    from backend.meetings.redaction import ENV_FLAG
+
+    monkeypatch.setenv(ENV_FLAG, str(int(enabled)))
+    with logged_text_call("test", "answer", texts=["No roster names"], endpoint_host=None):
+        pass
+    call = db.query(ProviderCall).one()
+    assert call.is_cloud
+    assert call.redaction_enabled is enabled
+    assert call.redactions_applied == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("damage", ["omit", "mangle"])
+async def test_google_rejects_damaged_placeholders(db, org, damage: str) -> None:
+    import httpx
+
+    from backend.live.translate import GoogleTranslator, TranslationError
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        protected = json.loads(request.content)["q"]
+        assert_no_names(protected)
+        text = "translation" if damage == "omit" else protected.replace("[person:", "[ personne :")
+        return httpx.Response(200, json={"data": {"translations": [{"translatedText": text}]}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        translator = GoogleTranslator(api_key="test", client=client)
+        with pytest.raises(TranslationError, match="placeholder"):
+            await translator.translate(MENTIONS, source=None, targets=["en"], context=[])
+
+    assert db.query(ProviderCall).one().succeeded is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["generate", "generate_stream", "extract"])
+async def test_openai_rejects_damaged_placeholders(db, org, operation: str) -> None:
+    from backend.ai.base import ProviderError
+
+    provider = OpenAIProvider(ProviderConfig(name="openai", model="test", api_key_env="UNUSED"))
+
+    async def create(*, messages, **kwargs):
+        prompt = messages[-1]["content"]
+        assert_no_names(prompt)
+        damaged = prompt.replace("[person:", "[ personne :", 1)
+        if operation == "generate_stream":
+
+            async def stream():
+                yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=damaged))])
+
+            return stream()
+        content = json.dumps({"mentions": [damaged]}) if operation == "extract" else damaged
+        choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason="stop")
+        return SimpleNamespace(choices=[choice], model="test")
+
+    provider._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    chunks = []
+
+    async def invoke() -> None:
+        if operation == "extract":
+            await provider.extract(MENTIONS, Extracted)
+        elif operation == "generate_stream":
+            async for chunk in provider.generate_stream(MENTIONS):
+                chunks.append(chunk)
+        else:
+            await provider.generate(MENTIONS)
+
+    with pytest.raises(ProviderError, match="placeholder"):
+        await invoke()
+    assert not chunks
+    assert db.query(ProviderCall).one().succeeded is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("omit_from_target", [True, False])
+async def test_llm_translation_checks_current_tokens_in_each_target(db, org, omit_from_target: bool) -> None:
+    from backend.ai.base import ProviderError
+    from backend.live.translate import LLMTranslator
+
+    provider = OpenAIProvider(ProviderConfig(name="openai", model="test", api_key_env="UNUSED"))
+
+    async def create(*, messages, **kwargs):
+        prompt = json.loads(messages[-1]["content"])
+        assert_no_names(prompt["current"])
+        assert_no_names(prompt["previous"][0])
+        content = json.dumps(
+            {
+                "translations": [
+                    {"lang": "en", "text": prompt["current"]},
+                    {"lang": "ru", "text": "missing" if omit_from_target else prompt["current"]},
+                ]
+            }
+        )
+        choice = SimpleNamespace(message=SimpleNamespace(content=content), finish_reason="stop")
+        return SimpleNamespace(choices=[choice], model="test")
+
+    provider._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    translator = LLMTranslator(provider)
+    args = {"source": "kk", "targets": ["en", "ru"], "context": ["Earlier Alice Johnson spoke"]}
+    current = "Айгеримдікі"
+    if omit_from_target:
+        with pytest.raises(ProviderError, match="placeholder"):
+            await translator.translate(current, **args)
+    else:
+        assert await translator.translate(current, **args) == {"en": current, "ru": current}

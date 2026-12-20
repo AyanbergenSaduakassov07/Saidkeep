@@ -165,7 +165,7 @@ class AnthropicProvider(LLMProvider):
         max_tokens: int | None = None,
         temperature: float | None = None,
     ) -> Completion:
-        from ...meetings.redaction import restore_names
+        from ...meetings.redaction import check_name_placeholders, restore_names
 
         with self.text_call("answer", [prompt, system or ""]) as ((prompt, system), names):
             client = self._get_client()
@@ -181,13 +181,14 @@ class AnthropicProvider(LLMProvider):
 
             response = await retry_with_backoff(_call, description="anthropic.generate")
 
-        if getattr(response, "stop_reason", None) == "refusal":
-            details = getattr(response, "stop_details", None)
-            category = getattr(details, "category", None)
-            raise ProviderError(f"Anthropic declined the request (category={category}).")
+            if getattr(response, "stop_reason", None) == "refusal":
+                details = getattr(response, "stop_details", None)
+                category = getattr(details, "category", None)
+                raise ProviderError(f"Anthropic declined the request (category={category}).")
 
-        text = "".join(block.text for block in response.content if block.type == "text")
-        return Completion(text=restore_names(text, names), model=response.model, usage=self._usage(response))
+            text = "".join(block.text for block in response.content if block.type == "text")
+            check_name_placeholders(text, names)
+            return Completion(text=restore_names(text, names), model=response.model, usage=self._usage(response))
 
     async def extract(
         self,
@@ -197,7 +198,7 @@ class AnthropicProvider(LLMProvider):
         system: str | None = None,
         max_tokens: int | None = None,
     ) -> TModel:
-        from ...meetings.redaction import restore_name_values
+        from ...meetings.redaction import check_extraction_placeholders, restore_name_values
 
         with self.text_call("extract", [prompt, system or ""]) as ((prompt, system), names):
             client = self._get_client()
@@ -225,20 +226,21 @@ class AnthropicProvider(LLMProvider):
 
             response = await retry_with_backoff(_call, description="anthropic.extract")
 
-        for block in response.content:
-            if block.type == "tool_use" and block.name == EXTRACT_TOOL_NAME:
-                # Escaping differs across model families, so the input is
-                # always parsed rather than string-matched. It arrives as a
-                # dict from the SDK; the str branch covers raw passthrough.
-                payload = block.input
-                if isinstance(payload, str):
-                    payload = json.loads(payload)
-                try:
-                    return schema.model_validate(restore_name_values(payload, names))
-                except ValidationError as exc:
-                    raise ProviderError(f"Extraction did not satisfy {schema.__name__}: {exc}") from exc
+            for block in response.content:
+                if block.type == "tool_use" and block.name == EXTRACT_TOOL_NAME:
+                    # Escaping differs across model families, so the input is
+                    # always parsed rather than string-matched. It arrives as a
+                    # dict from the SDK; the str branch covers raw passthrough.
+                    payload = block.input
+                    if isinstance(payload, str):
+                        payload = json.loads(payload)
+                    check_extraction_placeholders(schema, payload, names, prompt=prompt)
+                    try:
+                        return schema.model_validate(restore_name_values(payload, names))
+                    except ValidationError as exc:
+                        raise ProviderError(f"Extraction did not satisfy {schema.__name__}: {exc}") from exc
 
-        raise ProviderError(f"Anthropic returned no {EXTRACT_TOOL_NAME} tool call.")
+            raise ProviderError(f"Anthropic returned no {EXTRACT_TOOL_NAME} tool call.")
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         with self.text_call("embed", texts) as (protected, _):
