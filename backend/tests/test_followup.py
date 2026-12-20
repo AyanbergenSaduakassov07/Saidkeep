@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import smtplib
+
 import pytest
-from sqlalchemy import inspect
 from fastapi.testclient import TestClient
+from sqlalchemy import inspect
 
 from backend.ai.base import Completion, ProviderConfig, Usage
 from backend.app import create_app
@@ -56,6 +58,50 @@ def _draft(client, meeting, party, language="ru"):
     )
 
 
+TO = "partner@example.test"
+
+
+class FakeSMTP:
+    """Stands in for smtplib.SMTP_SSL/SMTP: records messages; ``fail`` makes delivery raise."""
+
+    sent: list = []
+    fail = False
+
+    def __init__(self, host, port, timeout=None):
+        self.host, self.port = host, port
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def starttls(self):
+        pass
+
+    def login(self, user, password):
+        self.auth = (user, password)
+
+    def send_message(self, message):
+        if FakeSMTP.fail:
+            raise smtplib.SMTPException("relay down")
+        FakeSMTP.sent.append(message)
+
+
+@pytest.fixture
+def smtp(monkeypatch):
+    FakeSMTP.sent, FakeSMTP.fail = [], False
+    monkeypatch.setenv("SAIDKEEP_SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SAIDKEEP_SMTP_FROM", "noreply@example.test")
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSMTP)
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    return FakeSMTP
+
+
+def _send(client, approval_id, to=TO):
+    return client.post(f"/api/followup/{approval_id}/send", json={"to": to}, headers=AUTH)
+
+
 def _approve(client, approval_id):
     client.post(f"/api/approvals/{approval_id}/review", json={"reviewers": ["Boss"]}, headers=AUTH)
     ok = client.post(f"/api/approvals/{approval_id}/approve", json={"approver_name": "Boss"}, headers=AUTH)
@@ -81,23 +127,24 @@ def test_llm_failure_falls_back_to_template(env):
     assert "Согласованные пункты" in text and "Поставка в 3 квартале" in text and "Send estimate" in text
 
 
-def test_unapproved_send_is_refused(env, db):
+def test_unapproved_send_is_refused(env, db, smtp):
     client, meeting, party, _, _ = env
     approval_id = _draft(client, meeting, party).json()["id"]
-    assert client.post(f"/api/followup/{approval_id}/send", headers=AUTH).status_code == 409
+    assert _send(client, approval_id).status_code == 409
     client.post(f"/api/approvals/{approval_id}/review", json={"reviewers": ["Boss"]}, headers=AUTH)
-    assert client.post(f"/api/followup/{approval_id}/send", headers=AUTH).status_code == 409
-    assert db.query(AgentRun).filter_by(action="sent").count() == 0
+    assert _send(client, approval_id).status_code == 409
+    assert db.query(AgentRun).filter_by(action="sent").count() == 0 and smtp.sent == []
 
 
-def test_approved_send_works_once_and_is_idempotent(env, db):
+def test_approved_send_works_once_and_is_idempotent(env, db, smtp):
     client, meeting, party, _, _ = env
     approval_id = _draft(client, meeting, party).json()["id"]
     _approve(client, approval_id)
-    first = client.post(f"/api/followup/{approval_id}/send", headers=AUTH)
-    second = client.post(f"/api/followup/{approval_id}/send", headers=AUTH)
+    first = _send(client, approval_id)
+    second = _send(client, approval_id)
     assert first.status_code == second.status_code == 200
     assert first.json() == second.json() and first.json()["message"].startswith("[")
+    assert len(smtp.sent) == 1 and smtp.sent[0]["To"] == TO
     assert db.query(AgentRun).filter_by(agent="followup", action="sent", trigger_id=approval_id).count() == 1
 
 
@@ -119,7 +166,7 @@ def test_other_orgs_meeting_and_missing_party_are_404(env, db, monkeypatch):
         assert (
             scoped.post(f"/api/meetings/{meeting.id}/followup", json={**body, "entity_id": "nope"}).status_code == 404
         )
-        assert scoped.post("/api/followup/missing/send").status_code == 404
+        assert scoped.post("/api/followup/missing/send", json={"to": TO}).status_code == 404
 
 
 def test_bad_language_and_empty_facts_are_409(env, db):
@@ -150,15 +197,17 @@ def test_private_meeting_followup_is_hidden_from_other_users(env, db, monkeypatc
     meeting.visibility = "private"
     db.commit()
     assert client.post(f"/api/followup/{approval_id}/send", headers=eve).status_code == 404
-    assert client.post(f"/api/approvals/{approval_id}/review", json={"reviewers": ["x"]}, headers=eve).status_code == 404
+    assert (
+        client.post(f"/api/approvals/{approval_id}/review", json={"reviewers": ["x"]}, headers=eve).status_code == 404
+    )
 
 
-def test_signed_followup_can_still_be_sent(env, db):
+def test_signed_followup_can_still_be_sent(env, db, smtp):
     client, meeting, party, _, _ = env
     approval_id = _draft(client, meeting, party).json()["id"]
     _approve(client, approval_id)
     client.post(f"/api/approvals/{approval_id}/sign", headers=AUTH)
-    assert client.post(f"/api/followup/{approval_id}/send", headers=AUTH).status_code == 200
+    assert _send(client, approval_id).status_code == 200
 
 
 def test_followup_draft_not_listed_as_minutes_in_my_work(env, db):
@@ -185,13 +234,13 @@ def test_retention_purge_removes_followup_approval(env, db):
     assert db.query(Approval).filter_by(artifact_type="followup").count() == 0
 
 
-def test_losing_a_send_race_hits_the_unique_index_and_returns_the_first_record(env, db, monkeypatch):
+def test_losing_a_send_race_hits_the_unique_index_and_returns_the_first_record(env, db, monkeypatch, smtp):
     from sqlalchemy.exc import IntegrityError
 
     client, meeting, party, _, _ = env
     approval_id = _draft(client, meeting, party).json()["id"]
     _approve(client, approval_id)
-    first = followup.send(db, approval_id)
+    first = followup.send(db, approval_id, TO)
     real = followup._sent_run
     calls = []
 
@@ -200,7 +249,7 @@ def test_losing_a_send_race_hits_the_unique_index_and_returns_the_first_record(e
         return None if len(calls) == 1 else real(session, aid)
 
     monkeypatch.setattr(followup, "_sent_run", blind_first_lookup)
-    second = followup.send(db, approval_id)
+    second = followup.send(db, approval_id, TO)
     assert len(calls) == 2 and second == first
     assert db.query(AgentRun).filter_by(agent="followup", action="sent", trigger_id=approval_id).count() == 1
     db.add(AgentRun(org_id=db.query(Organization).first().id, agent="followup", action="sent", trigger_id=approval_id))
@@ -255,3 +304,58 @@ def test_followup_scope_guards_negative_substr_length():
     expr = _followup_meeting_id(column("a"))
     assert "CASE WHEN (instr(" in str(expr.compile(dialect=sqlite.dialect()))
     assert "CASE WHEN (strpos(" in str(expr.compile(dialect=postgresql.dialect()))
+
+
+def test_failed_delivery_returns_502_and_can_be_retried(env, db, smtp):
+    client, meeting, party, _, _ = env
+    approval_id = _draft(client, meeting, party).json()["id"]
+    _approve(client, approval_id)
+    smtp.fail = True
+    assert _send(client, approval_id).status_code == 502
+    assert db.query(AgentRun).filter_by(action="sent", trigger_id=approval_id).count() == 0
+    smtp.fail = False
+    assert _send(client, approval_id).status_code == 200
+    assert len(smtp.sent) == 1
+
+
+def test_send_without_smtp_config_is_503_and_claims_nothing(env, db, monkeypatch):
+    client, meeting, party, _, _ = env
+    monkeypatch.delenv("SAIDKEEP_SMTP_HOST", raising=False)
+    approval_id = _draft(client, meeting, party).json()["id"]
+    _approve(client, approval_id)
+    assert _send(client, approval_id).status_code == 503
+    assert db.query(AgentRun).filter_by(action="sent").count() == 0
+
+
+def test_bad_recipient_is_422(env, smtp):
+    client, meeting, party, _, _ = env
+    approval_id = _draft(client, meeting, party).json()["id"]
+    _approve(client, approval_id)
+    assert _send(client, approval_id, to="a@b.test\r\nBcc: x@y.test").status_code == 422
+    assert smtp.sent == []
+
+
+def test_claim_loser_does_not_send_again(env, db, smtp):
+    """Another sender already holds the unique "sent" slot: this call must not deliver a second email."""
+    client, meeting, party, org, _ = env
+    approval_id = _draft(client, meeting, party).json()["id"]
+    _approve(client, approval_id)
+    db.add(AgentRun(org_id=org.id, agent="followup", action="sent", trigger_kind="approval", trigger_id=approval_id))
+    db.commit()
+    assert _send(client, approval_id).status_code == 200
+    assert smtp.sent == []
+
+
+@pytest.mark.parametrize(
+    "env_vars",
+    [
+        {"SAIDKEEP_SMTP_HOST": "h"},
+        {"SAIDKEEP_SMTP_HOST": "h", "SAIDKEEP_SMTP_FROM": "f@x.test", "SAIDKEEP_SMTP_PORT": "x"},
+        {"SAIDKEEP_SMTP_HOST": "h", "SAIDKEEP_SMTP_FROM": "f@x.test", "SAIDKEEP_SMTP_USER": "u"},
+    ],
+)
+def test_smtp_config_is_validated(monkeypatch, env_vars):
+    for k, v in env_vars.items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(ValueError, match="SAIDKEEP_SMTP"):
+        followup.validate_smtp_config()
