@@ -736,6 +736,7 @@ export const api = {
   },
   getMyWork: (owner?: string) =>
     get<MyWork>(`/api/my-work${owner ? `?${new URLSearchParams({ owner })}` : ''}`),
+  getPeople: () => get<Pick<MyWorkPerson, 'id' | 'name' | 'is_active'>[]>('/api/people'),
   search: (q: string) => get<SearchHit[]>(`/api/search?${new URLSearchParams({ q })}`),
   getLedgerEvents: (kind: LedgerKind, id: string) =>
     get<LedgerEvent[]>(`/api/ledger/${kind}/${encodeURIComponent(id)}/events`),

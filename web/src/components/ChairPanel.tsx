@@ -36,7 +36,9 @@ function useMessage() {
   };
 }
 
-function ownerName(person: MyWorkPerson | undefined, t: (key: string) => string): string {
+type ChairPerson = Pick<MyWorkPerson, 'id' | 'name' | 'is_active'>;
+
+function ownerName(person: ChairPerson | undefined, t: (key: string) => string): string {
   return person ? (person.name ?? t('chair.unnamedUser')) : '';
 }
 
@@ -48,7 +50,7 @@ function ChairRow({
 }: {
   meetingId: string;
   item: ChairItem;
-  people: MyWorkPerson[];
+  people: ChairPerson[];
   closed: boolean;
 }) {
   const { t } = useTranslation();
@@ -105,9 +107,7 @@ function ChairRow({
                 <SelectValue placeholder={t('chair.chooseOwner')} />
               </SelectTrigger>
               <SelectContent>
-                {people
-                  .filter((person) => person.is_active)
-                  .map((person) => (
+                {people.filter((person) => person.is_active).map((person) => (
                   <SelectItem key={person.id} value={person.id}>
                     {ownerName(person, t)}
                   </SelectItem>
@@ -284,8 +284,7 @@ export function ChairPanel({ meetingId }: { meetingId: string }) {
   const { t } = useTranslation();
   const message = useMessage();
   const chair = useQuery({ queryKey: ['chair', meetingId], queryFn: () => api.getChair(meetingId) });
-  // The org's people list: the same source the My work owner picker uses.
-  const people = useQuery({ queryKey: ['my-work', 'people'], queryFn: () => api.getMyWork() });
+  const people = useQuery({ queryKey: ['people'], queryFn: api.getPeople });
 
   if (chair.isError) {
     return <ErrorNotice message={message(chair.error)} error={chair.error} onRetry={() => chair.refetch()} />;
@@ -310,7 +309,7 @@ export function ChairPanel({ meetingId }: { meetingId: string }) {
       ) : (
         <ul className="space-y-2">
           {items.map((item) => (
-            <ChairRow key={`${item.id}:${item.owner_id}:${item.deadline}`} meetingId={meetingId} item={item} people={people.data?.people ?? []} closed={Boolean(closedAt)} />
+            <ChairRow key={`${item.id}:${item.owner_id}:${item.deadline}`} meetingId={meetingId} item={item} people={people.data ?? []} closed={Boolean(closedAt)} />
           ))}
         </ul>
       )}
