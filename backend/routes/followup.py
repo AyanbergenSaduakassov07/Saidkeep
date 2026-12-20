@@ -46,7 +46,8 @@ async def draft_followup(meeting_id: str, body: DraftIn, db: Session = Depends(r
 
 
 @router.post("/api/followup/{approval_id}/send")
-async def send_followup(approval_id: str, body: SendIn, request: Request, db: Session = Depends(request_db)) -> dict:
+def send_followup(approval_id: str, body: SendIn, request: Request, db: Session = Depends(request_db)) -> dict:
+    # sync def: FastAPI runs it in the threadpool, so blocking SMTP does not stall the event loop
     try:
         result = followup.send(db, approval_id, body.to)
     except followup.FollowupError as exc:

@@ -803,11 +803,11 @@ export const api = {
       entity_id: entityId,
       language,
     }),
-  sendFollowup: (approvalId: string) =>
+  sendFollowup: (approvalId: string, to: string) =>
     sendJson<{ message: string; language: string; sent_at: string; approved_by: string | null }>(
       'POST',
       `/api/followup/${encodeURIComponent(approvalId)}/send`,
-      {},
+      { to },
     ),
   ask: (id: string, question: string) =>
     sendJson<AskResponse>('POST', `/api/meetings/${id}/ask`, { question }),

@@ -855,7 +855,12 @@
     "reviewerName": "Имя рецензента",
     "reviewerHint": "Должно совпадать с вашим именем при входе, если вы вошли.",
     "newLetter": "Новое письмо",
-    "entitiesFailed": "Не удалось загрузить контрагентов."
+    "entitiesFailed": "Не удалось загрузить контрагентов.",
+    "recipient": "Email получателя",
+    "recipientPlaceholder": "name@company.com",
+    "recipientInvalid": "Введите корректный адрес email.",
+    "deliveryFailed": "Не удалось доставить письмо. Оно не отправлено, попробуйте снова.",
+    "emailNotConfigured": "Отправка почты не настроена на этом сервере."
   },
   "chair": {
     "title": "Председатель",
