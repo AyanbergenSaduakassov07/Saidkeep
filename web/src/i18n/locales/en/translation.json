@@ -414,7 +414,11 @@
     "wrongKey": "That key doesn't match this workspace. Ask your administrator for the current key.",
     "unreachable": "Could not reach the server. Try again.",
     "showKey": "Show key",
-    "hideKey": "Hide key"
+    "hideKey": "Hide key",
+    "organization": "Organization",
+    "email": "Email",
+    "password": "Password",
+    "wrongCredentials": "Invalid organization, email or password."
   },
   "consent": {
     "titleLabel": "Title",

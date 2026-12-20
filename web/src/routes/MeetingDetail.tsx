@@ -401,7 +401,7 @@ function RecordTabs({ sections, active }: { sections: RecordSection[]; active: s
             data-state={selected ? 'active' : 'inactive'}
             data-testid={`tab-${id}`}
             className={cn(
-              'relative flex min-h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
+              'relative flex min-h-9 shrink-0 items-center whitespace-nowrap gap-1.5 rounded-full px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
               EASE,
               selected && 'text-foreground',
             )}
