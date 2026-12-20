@@ -68,6 +68,13 @@ def find_account(db: Session, organization: str, email: str) -> User | None:
     )
 
 
+def list_people(db: Session, org_id: str) -> list[tuple[str, str | None, bool]]:
+    rows = db.execute(
+        select(User.id, User.full_name, User.is_active).where(User.org_id == org_id).order_by(User.full_name)
+    )
+    return [(user_id, full_name or None, is_active is not False) for user_id, full_name, is_active in rows]
+
+
 def _hash_password(password: str) -> str:
     return Argon2id(
         salt=secrets.token_bytes(16), length=32, iterations=3, lanes=4, memory_cost=65536
