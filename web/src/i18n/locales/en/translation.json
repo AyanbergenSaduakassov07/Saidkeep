@@ -887,6 +887,7 @@
     "closeBlocked_one": "Cannot close: {{count}} item is unconfirmed.",
     "closeBlocked_other": "Cannot close: {{count}} items are unconfirmed.",
     "closeForbidden": "Only an administrator can override.",
+    "closeNotAllowed": "You cannot close this meeting. Only the organiser or an administrator can.",
     "closedOn": "Closed {{date}}",
     "closeAnyway": "Close anyway",
     "closeAnywayTitle": "Close with unconfirmed items?",
