@@ -6,15 +6,15 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from sqlalchemy import Integer, and_, case, event, exists, false, func, or_, select
-from sqlalchemy.sql.expression import FunctionElement
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
+from sqlalchemy.sql.expression import FunctionElement
 
 from ..database import models as m, new_session
 from .accounts import OrgUser
 
 
-class _position(FunctionElement):
+class _position(FunctionElement):  # noqa: N801 SQL function name
     """1-based index of a substring: SQLite ``instr``, PostgreSQL ``strpos``."""
 
     type = Integer()
