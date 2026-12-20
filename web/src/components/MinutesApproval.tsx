@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type Approval, api, type Minutes } from '@/lib/api';
 import { NcaError, signWithNcaLayer } from '@/lib/ncalayer';
+import { useSession } from '@/lib/session';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
@@ -40,6 +41,7 @@ const bodyOf = (minutes: Minutes) =>
 
 export function MinutesApproval({ minutes }: { minutes: Minutes }) {
   const { t } = useTranslation();
+  const { isAdmin, canWrite } = useSession();
   const queryClient = useQueryClient();
   const [text, setText] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -102,6 +104,7 @@ export function MinutesApproval({ minutes }: { minutes: Minutes }) {
             type="button"
             size="sm"
             variant="outline"
+            disabled={!canWrite}
             onClick={() => setText(bodyOf(minutes))}
           >
             <Pencil aria-hidden="true" />
@@ -126,13 +129,8 @@ export function MinutesApproval({ minutes }: { minutes: Minutes }) {
               </Button>
             </>
           )}
-          {approval?.state === 'approved' && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={sign.isPending}
-              onClick={() => sign.mutate()}
-            >
+          {approval?.state === 'approved' && isAdmin && canWrite && (
+            <Button type="button" size="sm" disabled={sign.isPending} onClick={() => sign.mutate()}>
               <PenLine aria-hidden="true" />
               {t('approval.sign')}
             </Button>

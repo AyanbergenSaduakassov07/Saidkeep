@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Cloud, HardDrive } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
 /**
@@ -16,6 +17,7 @@ import { cn } from '@/lib/utils';
 export function PrivacySettings() {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
+  const { isAdmin } = useSession();
   const privacy = useQuery({ queryKey: ['privacy'], queryFn: api.getPrivacy });
 
   const update = useMutation({
@@ -120,7 +122,7 @@ export function PrivacySettings() {
             type="button"
             data-testid="redaction-toggle"
             data-enabled={data.redaction.enabled}
-            disabled={update.isPending}
+            disabled={update.isPending || !isAdmin}
             onClick={() => update.mutate({ enabled: !data.redaction.enabled, rules: enabledRules })}
             className={cn(
               'inline-flex min-h-11 items-center gap-2 rounded-md px-4 text-sm font-semibold transition-opacity hover:opacity-90 disabled:opacity-50',
@@ -173,7 +175,7 @@ export function PrivacySettings() {
                   data-enabled={rule.enabled}
                   data-running={running}
                   onClick={() => toggleRule(rule.name)}
-                  disabled={update.isPending}
+                  disabled={update.isPending || !isAdmin}
                   className={cn(
                     'flex w-full min-h-14 items-start gap-3 rounded-lg border p-3 text-left transition-colors disabled:opacity-50',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',

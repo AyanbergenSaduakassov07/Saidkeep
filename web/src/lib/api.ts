@@ -673,7 +673,8 @@ export const api = {
     sendJson<GlossaryTerm>('PUT', `/api/glossary/${encodeURIComponent(id)}`, { term, aliases }),
   deleteGlossaryTerm: (id: string) => request<void>(`/api/glossary/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getSession: () => get<Session>('/api/session'),
-  login: (apiKey: string) => sendJson<void>('POST', '/api/session', { api_key: apiKey }),
+  login: (body: { api_key: string } | { organization: string; email: string; password: string }) =>
+    sendJson<void>('POST', '/api/session', body),
   logout: () => request<void>('/api/session', { method: 'DELETE' }),
 
   listMeetings: () => get<MeetingSummary[]>('/api/meetings'),

@@ -31,10 +31,15 @@ export const ALL_LANGUAGE_CODES =
     ' ',
   );
 
+const KK_NAMES: Record<string, string> = { en: 'ағылшын', ru: 'орыс', kk: 'қазақ' };
+
 /** Name of a language, written in `displayIn`. Falls back to the code. */
 export function languageName(code: string, displayIn: string): string {
   try {
-    return new Intl.DisplayNames([displayIn], { type: 'language' }).of(code) ?? code;
+    const name = new Intl.DisplayNames([displayIn], { type: 'language' }).of(code);
+    if (name && name !== code) return name;
+    // Some ICU builds lack exonyms for kk (they echo the code back): use the built-in table.
+    return KK_NAMES[code] && displayIn === 'kk' ? KK_NAMES[code] : (name ?? code);
   } catch {
     return code;
   }
