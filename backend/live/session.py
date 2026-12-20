@@ -310,6 +310,13 @@ class LiveRuntime:
                     "total_latency_ms": caption_lag + latency_ms,
                 },
             )
+        # A partial result must not leave the UI waiting on the languages the translator dropped.
+        dropped = [lang for lang in targets if lang not in out]
+        if dropped:
+            logger.warning("live %s: translation missing for %s", self.session_id, dropped)
+            self.log.publish(
+                "translation.failed", {"segment_id": segment_id, "langs": dropped, "error": "MissingTranslation"}
+            )
 
 
 # -- persistence (sync, short transactions, like the rest of the codebase) ---

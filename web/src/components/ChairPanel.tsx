@@ -55,6 +55,7 @@ function ChairRow({
 }) {
   const { t } = useTranslation();
   const message = useMessage();
+  const { canWrite } = useSession();
   const queryClient = useQueryClient();
   const isDecision = item.kind === 'decision';
   const [owner, setOwner] = useState(item.owner_id ?? '');
@@ -102,7 +103,7 @@ function ChairRow({
         <div className="flex flex-wrap items-end gap-3">
           <div className="space-y-1.5">
             <Label htmlFor={`chair-owner-${item.id}`}>{t('chair.owner')}</Label>
-            <Select value={owner} onValueChange={setOwner}>
+            <Select value={owner} onValueChange={setOwner} disabled={!canWrite}>
               <SelectTrigger id={`chair-owner-${item.id}`} aria-describedby={textId} className="w-52">
                 <SelectValue placeholder={t('chair.chooseOwner')} />
               </SelectTrigger>
@@ -123,12 +124,13 @@ function ChairRow({
                 type="date"
                 aria-describedby={textId}
                 className="w-40"
+                disabled={!canWrite}
                 value={date}
                 onChange={(event) => setDate(event.target.value)}
               />
             </div>
           )}
-          <Button type="button" size="sm" disabled={closed || !ready || confirm.isPending} onClick={() => confirm.mutate()}>
+          <Button type="button" size="sm" disabled={!canWrite || closed || !ready || confirm.isPending} onClick={() => confirm.mutate()}>
             {confirm.isPending ? t('chair.confirming') : t('chair.confirm')}
           </Button>
         </div>
@@ -149,15 +151,21 @@ function CloseMeeting({
   closedAt: string | null;
   unconfirmed: number;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const message = useMessage();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const invalidateMeeting = () =>
+    Promise.all(
+      [['chair', meetingId], ['meeting', meetingId], ['meetings'], ['ledger'], ['ledger-events'], ['record-details']].map(
+        (queryKey) => queryClient.invalidateQueries({ queryKey }),
+      ),
+    );
   const close = useMutation({
     mutationFn: (force: boolean) => api.closeMeeting(meetingId, force),
     onSuccess: () => {
       setOpen(false);
-      return queryClient.invalidateQueries({ queryKey: ['chair', meetingId] });
+      return invalidateMeeting();
     },
     // A 409 means the panel's count is stale; refetch so the blocked notice and force offer can show.
     onError: (error) => {
@@ -166,17 +174,13 @@ function CloseMeeting({
       }
     },
   });
-  const { isAdmin } = useSession();
+  const { isAdmin, canWrite } = useSession();
   const [reopenOpen, setReopenOpen] = useState(false);
   const reopen = useMutation({
     mutationFn: () => api.reopenMeeting(meetingId),
     onSuccess: () => {
       setReopenOpen(false);
-      return Promise.all(
-        [['chair', meetingId], ['meeting', meetingId], ['meetings'], ['ledger'], ['ledger-events'], ['record-details']].map(
-          (queryKey) => queryClient.invalidateQueries({ queryKey }),
-        ),
-      );
+      return invalidateMeeting();
     },
   });
   const conflict = close.error instanceof ApiError && close.error.status === 409;
@@ -196,15 +200,15 @@ function CloseMeeting({
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="secondary" data-testid="chair-closed">
             <Check aria-hidden="true" className="mr-1 size-3" />
-            {t('chair.closedOn', { date: utc(closedAt).toLocaleDateString() })}
+            {t('chair.closedOn', { date: utc(closedAt).toLocaleDateString(i18n.language) })}
           </Badge>
-          {isAdmin && (
+          {isAdmin && canWrite && (
             <Button type="button" size="sm" variant="outline" onClick={() => setReopenOpen(true)}>
               {t('closed.reopen')}
             </Button>
           )}
         </div>
-      ) : (
+      ) : canWrite ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" size="sm" disabled={close.isPending} onClick={() => close.mutate(false)}>
             {close.isPending ? t('chair.closing') : t('chair.close')}
@@ -215,7 +219,7 @@ function CloseMeeting({
             </Button>
           )}
         </div>
-      )}
+      ) : null}
       {reopen.isSuccess && <output className="block text-sm">{t('closed.reopenDone')}</output>}
       {close.isSuccess && <output className="block text-sm">{t('chair.closed')}</output>}
       {!open &&
@@ -224,7 +228,9 @@ function CloseMeeting({
             {t('chair.closeBlocked', { count: unconfirmed })}
           </p>
         ) : (
-          close.error && <ErrorNotice message={message(close.error)} error={close.error} />
+          close.error && (
+            <ErrorNotice message={forbidden ? t('chair.closeNotAllowed') : message(close.error)} error={close.error} />
+          )
         ))}
       <AlertDialog open={reopenOpen} onOpenChange={setReopenOpen}>
         <AlertDialogContent>
@@ -257,7 +263,7 @@ function CloseMeeting({
             <AlertDialogTitle>{t('chair.closeAnywayTitle')}</AlertDialogTitle>
             <AlertDialogDescription>{t('chair.closeAnywayBody')}</AlertDialogDescription>
           </AlertDialogHeader>
-          {close.error && (
+          {close.error && !conflict && (
             <p role="alert" className="text-sm text-destructive">
               {forbidden ? t('chair.closeForbidden') : message(close.error)}
             </p>
