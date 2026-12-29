@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from ..meetings import execution_report as report
@@ -26,20 +27,32 @@ def _day(value: str) -> datetime:
 
 @router.get("/execution")
 async def execution(
-    start: str,
-    end: str,
+    start: str | None = None,
+    end: str | None = None,
     language: str = Query("en", pattern="^(en|ru|kk)$"),
-    fmt: str = Query("md", pattern="^(md|docx)$"),
+    fmt: str = Query("md", pattern="^(md|docx|pdf)$"),
     meeting_id: str | None = None,
     db: Session = Depends(get_db),
+    year: int | None = Query(None, ge=1, le=9998),
+    half: int | None = Query(None, ge=1, le=2),
 ) -> Response:
+    org_id = db.info["actor"].org_id
+    filename = "execution-report"
     try:
-        built = report.build_report(
-            db, db.info["actor"].org_id, _day(start), _day(end) + timedelta(days=1), meeting_id=meeting_id
-        )
-    except LedgerError as exc:
+        if year is not None and half is not None and start is None and end is None:
+            built = report.build_semiannual_report(db, org_id, year, half, meeting_id=meeting_id)
+            filename = f"{filename}-{year:04d}-H{half}"
+        elif start is not None and end is not None and year is None and half is None:
+            built = report.build_report(db, org_id, _day(start), _day(end) + timedelta(days=1), meeting_id=meeting_id)
+        else:
+            raise HTTPException(422, "Supply either start and end or year and half")
+    except (LedgerError, OverflowError) as exc:
         raise HTTPException(422, str(exc)) from exc
     if fmt == "docx":
-        headers = {"Content-Disposition": 'attachment; filename="execution-report.docx"'}
+        headers = {"Content-Disposition": f'attachment; filename="{filename}.docx"'}
         return Response(report.render_docx(built, language), media_type=DOCX, headers=headers)
+    if fmt == "pdf":
+        pdf = await run_in_threadpool(report.render_pdf, built, language)
+        headers = {"Content-Disposition": f'attachment; filename="{filename}.pdf"'}
+        return Response(pdf, media_type="application/pdf", headers=headers)
     return Response(report.render_markdown(built, language), media_type="text/markdown; charset=utf-8")
