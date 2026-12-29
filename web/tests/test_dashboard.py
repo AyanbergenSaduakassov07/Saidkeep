@@ -8,12 +8,13 @@ Acceptance:
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
-BASE = "http://127.0.0.1:5173"
+BASE = os.environ.get("SAIDKEEP_TEST_URL", "http://127.0.0.1:5173").rstrip("/")
 SHOTS = Path(__file__).parent / "screenshots"
 
 # Stat card test-id -> the dashboard JSON field it must equal.

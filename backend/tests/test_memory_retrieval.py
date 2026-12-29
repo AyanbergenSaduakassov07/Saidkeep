@@ -483,3 +483,53 @@ def test_collapsing_can_be_turned_off(db, org, corpus):
         )
     )
     assert "evidence" in {r.record_type for r in raw}
+
+
+def test_keyword_score_ranks_stronger_bm25_match_higher(db, org, corpus):
+    """Stronger BM25 matches must score strictly higher than weaker ones in [0, 1]."""
+    strong = build_meeting(
+        db,
+        org,
+        "Focused Kyzylorda meeting",
+        [("decision", "Kyzylorda pipeline Kyzylorda")],
+        topic_label="Kyzylorda",
+    )
+    weak = build_meeting(
+        db,
+        org,
+        "Long status meeting",
+        [
+            (
+                "decision",
+                "Routine status update covering office logistics facilities scheduling "
+                "travel catering parking badges printers phones and Kyzylorda",
+            )
+        ],
+        topic_label="general status",
+    )
+    for meeting in (strong, weak):
+        asyncio.run(index_meeting(meeting.id, embedder=corpus["embedder"], db=db))
+
+    results = asyncio.run(
+        search_corpus(
+            "Kyzylorda",
+            org_id=org.id,
+            record_types=("decision",),
+            mode="keyword",
+            min_score=0.0,
+            limit=10,
+            embedder=corpus["embedder"],
+            db=db,
+        )
+    )
+    by_meeting = {r.meeting_id: r for r in results}
+    assert strong.id in by_meeting
+    assert weak.id in by_meeting
+
+    strong_score = by_meeting[strong.id].keyword_score
+    weak_score = by_meeting[weak.id].keyword_score
+    assert strong_score is not None and 0.0 <= strong_score <= 1.0
+    assert weak_score is not None and 0.0 <= weak_score <= 1.0
+    assert strong_score > weak_score, (
+        f"stronger match ({strong_score}) must outrank weaker match ({weak_score})"
+    )

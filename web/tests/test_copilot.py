@@ -9,12 +9,13 @@ without needing provider credentials.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 from playwright.sync_api import Page, expect, sync_playwright
 
-BASE = "http://127.0.0.1:5173"
+BASE = os.environ.get("SAIDKEEP_TEST_URL", "http://127.0.0.1:5173").rstrip("/")
 SHOTS = Path(__file__).parent / "screenshots"
 
 
