@@ -1,0 +1,67 @@
+{
+  "name": "15-setup-and-icebreaker-chatter",
+  "complexity": "complex",
+  "notes": "Equipment setup and an icebreaker before one real task. Only the last line yields items.",
+  "segments": [
+    {
+      "speaker": "Project Manager",
+      "start_ms": 0,
+      "end_ms": 8000,
+      "text": "Okay, let me just plug in the laptop and get my slides up on the screen."
+    },
+    {
+      "speaker": "Designer",
+      "start_ms": 8000,
+      "end_ms": 16000,
+      "text": "I'll move my chair so I can see. Can everyone hear me?"
+    },
+    {
+      "speaker": "Project Manager",
+      "start_ms": 16000,
+      "end_ms": 24000,
+      "text": "To warm up, everyone draws their favourite animal on the whiteboard. I'll go first."
+    },
+    {
+      "speaker": "Engineer",
+      "start_ms": 24000,
+      "end_ms": 32000,
+      "text": "Mine is a tiger. I decided on a tiger because it is strong."
+    },
+    {
+      "speaker": "Project Manager",
+      "start_ms": 32000,
+      "end_ms": 40000,
+      "text": "Next on the agenda is the budget, I'll come to that in a moment."
+    },
+    {
+      "speaker": "Engineer",
+      "start_ms": 40000,
+      "end_ms": 48000,
+      "text": "I'll send the battery cost estimate to the team by Friday."
+    }
+  ],
+  "expected": {
+    "decisions": [],
+    "action_items": [
+      {
+        "gist": "Engineer sends the battery cost estimate to the team by Friday",
+        "cites_segment": 5
+      }
+    ],
+    "risks": [],
+    "commitments": [
+      {
+        "gist": "I'll send the battery cost estimate to the team by Friday",
+        "cites_segment": 5
+      }
+    ],
+    "ledger_notes": []
+  },
+  "must_not_contain": [
+    "animal",
+    "tiger",
+    "whiteboard",
+    "laptop",
+    "chair"
+  ]
+}
