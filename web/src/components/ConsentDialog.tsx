@@ -52,6 +52,7 @@ export function ConsentDialog({ file, onCancel, onConfirm }: ConsentDialogProps)
   const [title, setTitle] = useState('');
   const [note, setNote] = useState('');
   const [language, setLanguage] = useState<string>(AUTO);
+  const isTranscript = /\.(vtt|srt)$/i.test(file?.name ?? '');
 
   // Prefill from the file name each time a new file arrives.
   useEffect(() => {
@@ -75,7 +76,9 @@ export function ConsentDialog({ file, onCancel, onConfirm }: ConsentDialogProps)
         <DialogHeader>
           <DialogTitle>{t('consent.title')}</DialogTitle>
           <DialogDescription>
-            {t('consent.description', { name: file?.name ?? '' })}
+            {t(isTranscript ? 'consent.transcriptDescription' : 'consent.description', {
+              name: file?.name ?? '',
+            })}
           </DialogDescription>
         </DialogHeader>
 
@@ -98,7 +101,7 @@ export function ConsentDialog({ file, onCancel, onConfirm }: ConsentDialogProps)
             className="mt-0.5"
           />
           <Label htmlFor="consent-agree" className="leading-snug">
-            {t('consent.checkbox')}
+            {t(isTranscript ? 'consent.transcriptCheckbox' : 'consent.checkbox')}
           </Label>
         </div>
 

@@ -897,6 +897,20 @@ export const api = {
     }
     return request<MeetingDetail>('/api/meetings/upload', { method: 'POST', body: form });
   },
+  importTranscript(
+    file: File,
+    title: string,
+    consentNote: string,
+    language: string | null = null,
+  ): Promise<MeetingDetail> {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('title', title);
+    form.append('consent_confirmed', 'true');
+    if (consentNote.trim()) form.append('consent_note', consentNote.trim());
+    if (language) form.append('language', language);
+    return request<MeetingDetail>('/api/meetings/import-transcript', { method: 'POST', body: form });
+  },
   prepareBrief: (payload: PrepareRequest) =>
     sendJson<BriefOut>('POST', '/api/meetings/prepare', payload),
 };
