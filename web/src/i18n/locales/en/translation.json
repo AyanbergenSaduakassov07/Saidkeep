@@ -206,6 +206,15 @@
     "noApprovalVersion": "Version not recorded",
     "linkedRecords": "Linked records",
     "noLinkedRecords": "No linked records.",
+    "memory": {
+      "promisedWeeksAgo_one": "Promised {{count}} week ago",
+      "promisedWeeksAgo_other": "Promised {{count}} weeks ago",
+      "promisedDaysAgo_one": "Promised {{count}} day ago",
+      "promisedDaysAgo_other": "Promised {{count}} days ago",
+      "promisedEarlier": "Promised earlier",
+      "promisedIn": "in {{meeting}}",
+      "earlierSection": "From earlier meetings"
+    },
     "sections": "Meeting sections",
     "pane": "Transcript and Ask",
     "ask": "Ask",
