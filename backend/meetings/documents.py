@@ -29,6 +29,13 @@ and the extraction step below additionally strips control characters and
 collapses whitespace, because a PDF text layer can contain both in quantities
 no human typed.
 
+Scanned pages
+-------------
+PDF pages with no text layer are read with local OCR (``tesseract`` over
+``pdftoppm`` renders; Kazakh, Russian, English). Both are optional system
+binaries and nothing leaves the machine. Without them the text layer is indexed
+as before and the report says what to install.
+
 Privacy
 -------
 Documents skew far more sensitive than meetings: contracts, financials, board
@@ -44,6 +51,11 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -64,6 +76,17 @@ CHUNK_OVERLAP_CHARS = 150
 MAX_EXTRACT_CHARS = 400_000
 
 ALLOWED_SUFFIXES = {".pdf", ".txt", ".md", ".docx", ".pptx"}
+
+OCR_LANGS = ("kaz", "rus", "eng")
+MAX_OCR_PAGES = 100
+OCR_DEADLINE_S = 600  # whole document
+_OCR_TIMEOUT_S = 120  # one command
+MAX_CONCURRENT_OCR = 2
+# Never waited on: queued uploads would pin the server's worker threads.
+_ocr_slots = threading.BoundedSemaphore(MAX_CONCURRENT_OCR)
+_OCR_HINT = (
+    "Install tesseract (with kaz, rus, eng language data) and poppler (pdftoppm, pdfinfo) to read scanned pages."
+)
 
 # Control characters a PDF text layer emits that no human typed.
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -98,12 +121,122 @@ def sanitize(text: str) -> str:
     return cleaned.strip()
 
 
-def extract_text(path: Path) -> tuple[str, list[tuple[int | None, str]]]:
+def _run(*cmd: str, timeout: float = _OCR_TIMEOUT_S) -> str:
+    return subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=timeout
+    ).stdout
+
+
+def _ocr_languages(notes: list[str]) -> str | None:
+    """The ``-l`` argument for tesseract, or None when OCR cannot run."""
+    if not all(shutil.which(tool) for tool in ("tesseract", "pdftoppm", "pdfinfo")):
+        notes.append(f"OCR is not available. {_OCR_HINT}")
+        return None
+    try:
+        installed = set(_run("tesseract", "--list-langs").split())
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("tesseract did not run: %s", exc)
+        notes.append(f"OCR is not available: tesseract did not run. {_OCR_HINT}")
+        return None
+    if missing := [lang for lang in OCR_LANGS if lang not in installed]:
+        notes.append(f"OCR language data missing: {', '.join(missing)}.")
+    return "+".join(lang for lang in OCR_LANGS if lang in installed) or None
+
+
+def _ocr_page(path: Path, number: int, langs: str, deadline: float) -> str:
+    """Render one page, read it, and delete the image."""
+
+    def run(*cmd: str) -> str:
+        return _run(*cmd, timeout=max(1.0, min(_OCR_TIMEOUT_S, deadline - time.monotonic())))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        # -scale-to bounds the raster whatever page size the file claims (A4 is ~300 dpi).
+        stem = str(Path(tmp) / "page")
+        run("pdftoppm", "-png", "-scale-to", "3500", "-f", str(number), "-l", str(number), str(path), stem)
+        image = next(Path(tmp).glob("page*.png"), None)
+        if image is None:
+            raise OSError("pdftoppm produced no image")
+        return sanitize(run("tesseract", str(image), "stdout", "-l", langs))
+
+
+def _page_count(path: Path, notes: list[str]) -> int:
+    try:
+        match = re.search(r"^Pages:\s+(\d+)", _run("pdfinfo", str(path)), re.MULTILINE)
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("pdfinfo failed: %s", exc)
+        match = None
+    if match is None:
+        notes.append("OCR failed: the PDF could not be read.")
+    return int(match[1]) if match else 0
+
+
+def _ocr_pdf(path: Path, numbers: list[int] | None, langs: str, notes: list[str], budget: int) -> list[tuple[int, str]]:
+    """OCR the given 1-based pages, or every page when ``numbers`` is None.
+
+    Stops at ``budget`` characters, the page cap or the document deadline.
+    """
+    # shortcut: pages run one after another inside the upload request; move to a
+    # background job if large scans time out at the proxy.
+    if not _ocr_slots.acquire(blocking=False):
+        notes.append("OCR is busy with other documents; upload this one again later.")
+        return []
+    try:
+        deadline = time.monotonic() + OCR_DEADLINE_S
+        if numbers is None:
+            # One past the cap is enough to report truncation.
+            numbers = list(range(1, min(_page_count(path, notes), MAX_OCR_PAGES + 1) + 1))
+        if len(numbers) > MAX_OCR_PAGES:
+            notes.append(f"OCR limited to the first {MAX_OCR_PAGES} scanned pages.")
+        results: list[tuple[int, str]] = []
+        done = 0
+        for number in numbers[:MAX_OCR_PAGES]:
+            if budget <= 0:
+                notes.append(f"OCR stopped before page {number}: the character limit was reached.")
+                break
+            if time.monotonic() >= deadline:
+                notes.append(f"OCR stopped before page {number}: the time limit was reached.")
+                break
+            try:
+                text = _ocr_page(path, number, langs, deadline)
+            except (OSError, subprocess.SubprocessError) as exc:
+                logger.warning("OCR failed on page %d: %s", number, exc)
+                notes.append(f"OCR failed on page {number}.")
+                continue
+            done += 1
+            budget -= len(text)
+            if text:
+                results.append((number, text))
+        if done:
+            notes.append(f"OCR read {done} scanned page(s); check names and figures against the original.")
+        return results
+    finally:
+        _ocr_slots.release()
+
+
+def _extract_pdf(path: Path, notes: list[str]) -> list[tuple[int, str]]:
+    try:
+        from pypdf import PdfReader
+    except ImportError as exc:  # optional dependency
+        # Without a text-layer reader, OCR is the only way in.
+        if langs := _ocr_languages(notes):
+            return _ocr_pdf(path, None, langs, notes, MAX_EXTRACT_CHARS)
+        raise DocumentError("PDF ingestion needs `pypdf`. Install it, or upload the text instead.") from exc
+    reader = PdfReader(str(path))
+    # shortcut: a scan carrying only a small text stamp counts as text and is not OCR'd.
+    pages = {index + 1: sanitize(page.extract_text() or "") for index, page in enumerate(reader.pages)}
+    if (empty := [number for number, text in pages.items() if not text]) and (langs := _ocr_languages(notes)):
+        budget = MAX_EXTRACT_CHARS - sum(map(len, pages.values()))
+        pages.update(_ocr_pdf(path, empty, langs, notes, budget))
+    return [(number, text) for number, text in pages.items() if text]
+
+
+def extract_text(path: Path, *, notes: list[str] | None = None) -> tuple[str, list[tuple[int | None, str]]]:
     """Return ``(full_text, [(page, text), ...])`` for a supported file.
 
     Page numbers are kept where the format has them so a citation can say
     "page 7" rather than "somewhere in the contract". Plain text has no pages
-    and reports ``None``, which the chunker handles.
+    and reports ``None``, which the chunker handles. Anything the uploader
+    should know (OCR used or unavailable) is appended to ``notes``.
     """
     suffix = path.suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:
@@ -113,13 +246,8 @@ def extract_text(path: Path) -> tuple[str, list[tuple[int | None, str]]]:
         return sanitize(path.read_text(errors="replace")), []
 
     if suffix == ".pdf":
-        try:
-            from pypdf import PdfReader
-        except ImportError as exc:  # pragma: no cover - optional dependency
-            raise DocumentError("PDF ingestion needs `pypdf`. Install it, or upload the text instead.") from exc
-        reader = PdfReader(str(path))
-        pages = [(index + 1, sanitize(page.extract_text() or "")) for index, page in enumerate(reader.pages)]
-        return "\n\n".join(text for _, text in pages if text), [p for p in pages if p[1]]
+        pages = _extract_pdf(path, [] if notes is None else notes)
+        return "\n\n".join(text for _, text in pages), pages
 
     if suffix == ".docx":
         try:
@@ -200,8 +328,8 @@ def ingest_document(
     if path is None or not path.is_file():
         raise DocumentError(f"Stored file for document {document_id} is missing.")
 
-    full_text, pages = extract_text(path)
     report = IngestReport(document_id=document_id)
+    full_text, pages = extract_text(path, notes=report.notes)
 
     if len(full_text) > MAX_EXTRACT_CHARS:
         full_text = full_text[:MAX_EXTRACT_CHARS]
