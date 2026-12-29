@@ -212,7 +212,7 @@ class CommitmentList(BaseModel):
 # read from a transcript or a model response ever indexes into it.
 _EXTRACTORS: dict[str, tuple[type[BaseModel], str]] = {
     "decision": (DecisionList, "decisions the group actually settled"),
-    "action_item": (ActionItemList, "concrete tasks someone took on"),
+    "action_item": (ActionItemList, "tasks still to be done that someone took on or was given"),
     "risk": (RiskList, "risks, concerns, or blockers raised"),
     "commitment": (CommitmentList, "personal promises someone made about their own future actions"),
     "ledger_note": (
@@ -242,7 +242,11 @@ Rules:
   statement into several. Never repeat an item; stop when nothing new remains.
 - Skip meeting logistics and small talk: setting up equipment, introductions,
   icebreakers, announcing the next agenda point. Record only what matters to
-  the work after the meeting ends.
+  the work after the meeting ends. Something done or chosen only for the
+  meeting itself or a warm-up game is never an item.
+- Action items and commitments are work still to be done. What someone has
+  already done, used to do, or recounts as experience (for example answers
+  in a job interview) is neither, in any language.
 - Set confidence honestly. Use a low value when the wording is ambiguous.
 - Meetings may be in any language, or mix several (English, Russian, Kazakh
   and others). Write each item in the language of the segment it cites, and
