@@ -47,7 +47,7 @@ class BotAPI:
         return response.json().get("result")
 
     def send_message(self, chat_id: str, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> None:
-        markup = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons]}
+        markup = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in buttons or []]}
         self._call("sendMessage", chat_id=chat_id, text=text, **({"reply_markup": markup} if buttons else {}))
 
     def answer_callback(self, callback_id: str, text: str) -> None:
@@ -167,22 +167,27 @@ def handle_update(api: TelegramAPI, update: dict) -> None:
         api.send_message(chat_id, "Commands: /my, /unlink")
 
 
-def run_polling(token: str | None = None) -> None:  # pragma: no cover - needs the real Telegram API
+def run_polling(token: str | None = None) -> None:
     token = token or os.environ.get("SAIDKEEP_TELEGRAM_TOKEN")
-    if not token:
-        raise RuntimeError("SAIDKEEP_TELEGRAM_TOKEN is required")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # request URLs contain the bot token
+    from .followup import validate_smtp_config
     from .reminders import send_escalations, send_reminders
 
-    api, offset, next_reminders = BotAPI(token), None, 0.0
+    validate_smtp_config()
+
+    api, offset, next_reminders = BotAPI(token) if token else None, None, 0.0
     while True:
         if time.monotonic() >= next_reminders:
             next_reminders = time.monotonic() + REMINDER_EVERY_S
             try:
-                send_reminders(api)
-                send_escalations(api)
+                down: set[str] = set()  # a dead channel is tried once per tick, not once per pass
+                send_reminders(api, down=down)
+                send_escalations(api, down=down)
             except Exception:
-                logger.exception("telegram: reminders failed")
+                logger.exception("chaser: scheduled tick failed")
+        if api is None:
+            time.sleep(max(0.0, next_reminders - time.monotonic()))
+            continue
         try:
             updates = api.get_updates(offset)
         except httpx.HTTPError:

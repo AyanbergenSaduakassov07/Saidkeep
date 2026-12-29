@@ -215,15 +215,15 @@ def list_records(
     meeting_id: str | None = None,
     counterparty: str | None = None,
     overdue: bool | None = None,
-    limit: int = DEFAULT_LIMIT,
+    limit: int | None = DEFAULT_LIMIT,
     now: datetime | None = None,
 ) -> list[RecordView]:
-    """Records in one org, newest first, overdue ones on top."""
+    """Records in one org, newest first, overdue ones on top. ``limit=None`` returns every match."""
     kinds = kinds or ALL_KINDS
     for kind in kinds:
         _model(kind)  # validates before any query runs
     now = now or datetime.now(UTC)
-    limit = max(1, min(limit, MAX_LIMIT))
+    limit = None if limit is None else max(1, min(limit, MAX_LIMIT))
     users = {u.id: u for u in db.query(User).filter(User.org_id == org_id).all()}
     meetings = {m.id: m for m in db.query(Meeting).filter(Meeting.org_id == org_id).all()}
 

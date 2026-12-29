@@ -59,6 +59,7 @@ class Bitrix24:
         self._base = webhook_url.rstrip("/") + "/"
         self._client = httpx.Client(transport=transport, timeout=httpx.Timeout(10.0, connect=3.0))
         self._sleep = sleep
+        self._recipients: dict[str, str] = {}  # reminder email -> user id, for the life of this client
 
     @classmethod
     def for_org(cls, org_settings: dict | None) -> Bitrix24:
@@ -92,13 +93,17 @@ class Bitrix24:
                 last = type(exc).__name__
                 if idempotent:
                     continue
-                raise ConnectorError(f"Bitrix24 did not answer ({last}).", ambiguous=True) from exc
+                raise ConnectorError(f"Bitrix24 did not answer ({last}).", ambiguous=True, unreachable=True) from exc
             limited = response.status_code == 429 or (response.status_code == 503 and "QUERY_LIMIT" in response.text)
             if limited or (idempotent and response.status_code in RETRY_STATUS):
                 last = f"HTTP {response.status_code}"
                 continue
             if response.status_code >= 500:
-                raise ConnectorError(f"Bitrix24 failed {method}: HTTP {response.status_code}", ambiguous=True)
+                raise ConnectorError(
+                    f"Bitrix24 failed {method}: HTTP {response.status_code}",
+                    ambiguous=not idempotent,
+                    unreachable=True,
+                )
             if response.status_code >= 400:
                 # shortcut: "not found" is matched on the error text; confirm Bitrix's exact code on a live portal
                 gone = response.status_code in {400, 404} and "NOT_FOUND" in response.text.upper().replace(" ", "_")
@@ -108,7 +113,7 @@ class Bitrix24:
             except ValueError as exc:
                 raise ConnectorError("Bitrix24 returned a non-JSON response.", ambiguous=not idempotent) from exc
         log.warning("Bitrix24 %s failed after retries: %s", method, last)
-        raise ConnectorError(f"Bitrix24 is unavailable ({last}).")
+        raise ConnectorError(f"Bitrix24 is unavailable ({last}).", unreachable=True)
 
     def _user_id(self, email: str | None) -> str | None:
         """Mapping the responsible user is optional: a webhook without the user scope must not block the push."""
@@ -140,6 +145,22 @@ class Bitrix24:
             return str(result["task"]["id"])
         except (KeyError, TypeError) as exc:
             raise ConnectorError("Bitrix24 did not return a task id.") from exc
+
+    def send_reminder(self, email: str, text: str, before_submit: Callable[[], None]) -> bool:
+        recipient = self._recipients.get(email)
+        if recipient is None:
+            users = self._call("user.get", {"FILTER": {"EMAIL": email, "ACTIVE": True}}).get("result") or []
+            matches = [user for user in users if (user.get("EMAIL") or "").casefold() == email.casefold()]
+            recipient = self._recipients[email] = str(matches[0].get("ID")) if len(matches) == 1 else ""
+        if not recipient.isascii() or not recipient.isdecimal() or int(recipient) <= 0:
+            return False
+        before_submit()
+        result = self._call("im.message.add", {"DIALOG_ID": recipient, "MESSAGE": text}, idempotent=False)
+        if result.get("error"):
+            raise ConnectorError("Bitrix24 rejected the reminder.")
+        if not result.get("result"):
+            raise ConnectorError("Bitrix24 did not confirm the reminder.", ambiguous=True)
+        return True
 
     def close(self) -> None:
         self._client.close()

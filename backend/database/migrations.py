@@ -77,6 +77,9 @@ def run_migrations(engine) -> None:
     _migrate_record_event_chain(engine, inspector, tables)
     _migrate_sent_once(engine, tables)
     _ensure_column(engine, inspector, tables, "meetings", "closed_at", "closed_at DATETIME")
+    # Claims from before these columns keep both empty, which the chaser reads as already sent.
+    _ensure_column(engine, inspector, tables, "reminder_deliveries", "claimed_at", "claimed_at DATETIME")
+    _ensure_column(engine, inspector, tables, "reminder_deliveries", "submitted_at", "submitted_at DATETIME")
     _migrate_client_upload_id(engine, inspector, tables)
 
 

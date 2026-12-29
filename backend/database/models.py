@@ -1292,6 +1292,32 @@ class ReminderSent(Base):
     sent_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
+class ReminderDelivery(Base):
+    """A durable claim for one reminder stage on one channel.
+
+    ``submitted_at`` empty means only reserved: nothing reached the provider, so an old reservation is recoverable.
+    """
+
+    __tablename__ = "reminder_deliveries"
+
+    org_id = Column(String, ForeignKey("organizations.id"), primary_key=True)
+    user_id = Column(String, ForeignKey("users.id"), primary_key=True)
+    record_id = Column(String, primary_key=True)
+    channel = Column(String, primary_key=True)
+    stage = Column(Integer, primary_key=True)
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
+    submitted_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class ReminderChannel(Base):
+    """A channel whose backlog was already recorded for an org, so only later stages are sent."""
+
+    __tablename__ = "reminder_channels"
+
+    org_id = Column(String, ForeignKey("organizations.id"), primary_key=True)
+    channel = Column(String, primary_key=True)
+
+
 SENT_ONCE_INDEX = "uq_agent_runs_sent_once"
 
 
