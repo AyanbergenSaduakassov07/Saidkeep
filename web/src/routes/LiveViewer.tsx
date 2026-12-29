@@ -62,7 +62,7 @@ export function LiveViewer() {
       // storage blocked: size applies for this visit only
     }
   };
-  const hasVoice = useSpeakCaptions(live.captions, target, speak);
+  const hasVoice = useSpeakCaptions(live.captions, target, speak, live.localOnly);
 
   if (params.get('view') === 'present' && live.state !== 'error') {
     return (
@@ -221,7 +221,12 @@ function Presenter({
  * Turning it on skips the backlog. Returns false when the device has no voice for the language.
  * shortcut: browser voices only (macOS/Chrome lack Kazakh); upgrade to server TTS for kk.
  */
-function useSpeakCaptions(captions: Caption[], lang: string | null, enabled: boolean) {
+function useSpeakCaptions(
+  captions: Caption[],
+  lang: string | null,
+  enabled: boolean,
+  localOnly: boolean,
+) {
   const next = useRef(0);
   const [hasVoice, setHasVoice] = useState(true);
 
@@ -241,14 +246,16 @@ function useSpeakCaptions(captions: Caption[], lang: string | null, enabled: boo
       next.current += 1;
       const text = (wantsTranslation && c.translation) || c.text;
       const speechLang = (wantsTranslation ? lang : c.language) ?? '';
-      const voice = synth.getVoices().find((v) => v.lang.toLowerCase().startsWith(speechLang));
-      setHasVoice(Boolean(voice) || !speechLang);
+      const voices = synth.getVoices().filter((v) => !localOnly || v.localService);
+      const voice = voices.find((v) => v.lang.toLowerCase().startsWith(speechLang));
+      setHasVoice(Boolean(voice) || (!localOnly && !speechLang));
+      if (localOnly && !voice) continue;
       const u = new SpeechSynthesisUtterance(text);
       if (speechLang) u.lang = speechLang;
       if (voice) u.voice = voice;
       synth.speak(u);
     }
-  }, [captions, lang, enabled]);
+  }, [captions, lang, enabled, localOnly]);
 
   return hasVoice;
 }
