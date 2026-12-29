@@ -36,6 +36,8 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
+from ..ai.base import ProviderError
+from ..ai.router import PolicyError
 from ..database import (
     ActionItem,
     Commitment,
@@ -130,6 +132,18 @@ def quote_support(quote: str | None, segment_text: str) -> float:
     return present / len(quote_words)
 
 
+def _verify_by_quote(checkable: list, report: VerificationReport) -> None:
+    """Mark quoted items verified; without similarity nothing can be marked low confidence."""
+    for item, _, segment in checkable:
+        quoted = quote_support(item.source_quote, segment.text)
+        if quoted < QUOTE_SUPPORT_THRESHOLD:
+            report.skipped += 1
+            continue
+        item.verification_score = quoted
+        item.verification_status = VerificationStatus.VERIFIED.value
+        report.verified += 1
+
+
 async def verify_meeting(
     meeting_id: str,
     *,
@@ -198,7 +212,14 @@ async def verify_meeting(
         citations = [segment.text for _, _, segment in checkable]
 
         # One call for both halves; the split is positional.
-        vectors = await embedder.embed(redact_many_for_egress(claims + citations))
+        try:
+            vectors = await embedder.embed(redact_many_for_egress(claims + citations))
+        except (ProviderError, PolicyError) as exc:
+            # The quote test needs no model. Items it cannot confirm stay as they were.
+            logger.warning("Embeddings unavailable (%s); verifying meeting %s by quote only", exc, meeting_id)
+            _verify_by_quote(checkable, report)
+            db.commit()
+            return report
         if len(vectors) != len(claims) + len(citations):
             raise ValueError(f"Embedder returned {len(vectors)} vectors for {len(claims) + len(citations)} texts")
         claim_vectors = vectors[: len(claims)]

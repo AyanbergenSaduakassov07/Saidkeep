@@ -32,6 +32,8 @@ import struct
 
 from sqlalchemy import and_, column, func, literal_column, or_, select, table, text as sql_text
 
+from ...ai.base import ProviderError
+from ...ai.router import PolicyError
 from ...meetings.redaction import redact_many_for_egress
 from ...meetings.scope import document_ids, meeting_ids
 from ..base import (
@@ -70,6 +72,7 @@ _RECORDS = table(
             "language",
             "document_id",
             "page",
+            "embedding_model",
         )
     ),
 )
@@ -82,6 +85,12 @@ def pack(vector: list[float]) -> bytes:
 
 def unpack(blob: bytes) -> list[float]:
     return list(struct.unpack(f"<{len(blob) // 4}f", blob))
+
+
+def model_name(embedder) -> str | None:
+    """Which model made a vector: vectors from different models are not comparable."""
+    config = getattr(embedder, "config", None)
+    return getattr(config, "embedding_model", None) or getattr(config, "model", None)
 
 
 class SqliteMemoryIndex(MemoryIndex):
@@ -125,6 +134,7 @@ class SqliteMemoryIndex(MemoryIndex):
                     language TEXT,
                     document_id TEXT,
                     page INTEGER,
+                    embedding_model TEXT,
                     UNIQUE (record_type, record_id)
                 )
                 """
@@ -144,6 +154,7 @@ class SqliteMemoryIndex(MemoryIndex):
             ("language", "language TEXT"),
             ("document_id", "document_id TEXT"),
             ("page", "page INTEGER"),
+            ("embedding_model", "embedding_model TEXT"),
         ):
             if name not in existing:
                 db.execute(sql_text(f"ALTER TABLE memory_records ADD COLUMN {ddl}"))
@@ -345,31 +356,47 @@ class SqliteMemoryIndex(MemoryIndex):
                 return report
             report.org_id = rows[0]["org_id"]
 
-            # Only embed what changed. Re-indexing after every extraction is
-            # the normal path, and re-embedding an unchanged corpus would make
-            # that cost real money each time.
+            # Only embed what changed: the text, the embedding model, or a row
+            # that was stored without a vector while the embedder was down.
             existing = {
-                (r[0], r[1]): r[2]
+                (r[0], r[1]): (r[2], r[3], r[4])
                 for r in db.execute(
-                    sql_text(f"SELECT record_type, record_id, text FROM memory_records WHERE {scope_column} = :scope"),
+                    sql_text(
+                        "SELECT record_type, record_id, text, embedding_model, embedding IS NOT NULL "
+                        f"FROM memory_records WHERE {scope_column} = :scope"
+                    ),
                     {"scope": scope_value},
                 )
             }
-            stale = [row for row in rows if existing.get((row["record_type"], row["record_id"])) != row["text"]]
+            if embedder is None:
+                from ...ai import get_embedding_provider
+
+                embedder = get_embedding_provider()
+            model = model_name(embedder)
+            stale = [
+                row for row in rows if existing.get((row["record_type"], row["record_id"])) != (row["text"], model, 1)
+            ]
             report.skipped = len(rows) - len(stale)
 
-            vectors: list[list[float]] = []
+            vectors: list[list[float] | None] = []
             if stale:
-                if embedder is None:
-                    from ...ai import get_embedding_provider
-
-                    embedder = get_embedding_provider()
                 # Embedding is egress: the text of every transcript claim and
                 # every document chunk is posted to the embedding provider.
                 # Redacting only the text that reaches the *generate* call
                 # leaves this path wide open, which is the same bypass already
                 # closed once in the per-meeting copilot.
-                vectors = await embedder.embed(redact_many_for_egress([row["text"] for row in stale]))
+                try:
+                    vectors = await embedder.embed(redact_many_for_egress([row["text"] for row in stale]))
+                except (ProviderError, PolicyError) as exc:
+                    logger.warning("Embeddings unavailable (%s); indexing %s for keyword search only", exc, scope_value)
+                    report.errors.append(str(exc))
+                    # Rows whose text is unchanged keep the vector they already have.
+                    stale = [
+                        row
+                        for row in stale
+                        if existing.get((row["record_type"], row["record_id"]), (None,))[0] != row["text"]
+                    ]
+                    vectors = [None] * len(stale)
                 if len(vectors) != len(stale):
                     raise ValueError(f"Embedder returned {len(vectors)} vectors for {len(stale)} records")
 
@@ -380,16 +407,16 @@ class SqliteMemoryIndex(MemoryIndex):
                     sql_text(
                         "INSERT INTO memory_records (id, org_id, meeting_id, record_type, "
                         "record_id, text, evidence_id, verification_status, start_ms, end_ms, "
-                        "embedding, embedding_dim, language, document_id, page) VALUES "
+                        "embedding, embedding_dim, language, document_id, page, embedding_model) VALUES "
                         "(:id, :org, :meeting, :type, :rid, :text, :ev, :vs, :start, :end, "
-                        ":emb, :dim, :lang, :doc, :page) "
+                        ":emb, :dim, :lang, :doc, :page, :model) "
                         "ON CONFLICT(record_type, record_id) DO UPDATE SET "
                         "text=excluded.text, evidence_id=excluded.evidence_id, "
                         "verification_status=excluded.verification_status, "
                         "start_ms=excluded.start_ms, end_ms=excluded.end_ms, "
                         "embedding=excluded.embedding, embedding_dim=excluded.embedding_dim, "
                         "language=excluded.language, document_id=excluded.document_id, "
-                        "page=excluded.page"
+                        "page=excluded.page, embedding_model=excluded.embedding_model"
                     ),
                     {
                         "id": key,
@@ -402,8 +429,9 @@ class SqliteMemoryIndex(MemoryIndex):
                         "vs": row["verification_status"],
                         "start": row["start_ms"],
                         "end": row["end_ms"],
-                        "emb": pack(vector),
-                        "dim": len(vector),
+                        "emb": None if vector is None else pack(vector),
+                        "dim": None if vector is None else len(vector),
+                        "model": None if vector is None else model,
                         "lang": row.get("language"),
                         "doc": row.get("document_id"),
                         "page": row.get("page"),
@@ -413,7 +441,7 @@ class SqliteMemoryIndex(MemoryIndex):
                     sql_text("INSERT INTO memory_fts (text, record_key) VALUES (:t, :k)"),
                     {"t": row["text"], "k": key},
                 )
-                report.embedded += 1
+                report.embedded += vector is not None
 
             db.commit()
             if report.embedded:
@@ -542,11 +570,30 @@ class SqliteMemoryIndex(MemoryIndex):
                     from ...ai import get_embedding_provider
 
                     embedder = get_embedding_provider()
-                query_vector = (await embedder.embed(redact_many_for_egress([query])))[0]
-                for row in rows:
-                    if not row[10] or (row[11] and row[11] != len(query_vector)):
-                        continue
-                    vector_scores[row[0]] = cosine_similarity(unpack(row[10]), query_vector)
+                try:
+                    query_vector = (await embedder.embed(redact_many_for_egress([query])))[0]
+                except (ProviderError, PolicyError) as exc:
+                    if mode == "vector":
+                        raise
+                    logger.warning("Embeddings unavailable (%s); searching by keyword only", exc)
+                else:
+                    model = model_name(embedder)
+                    other_model = 0
+                    for row in rows:
+                        if not row.embedding:
+                            continue
+                        # Rows from before the model was recorded are trusted if the dimension fits.
+                        if (row.embedding_model and row.embedding_model != model) or (
+                            row.embedding_dim and row.embedding_dim != len(query_vector)
+                        ):
+                            other_model += 1
+                            continue
+                        vector_scores[row.id] = cosine_similarity(unpack(row.embedding), query_vector)
+                    if other_model:
+                        logger.warning(
+                            "%d record(s) were embedded by another model; run python -m backend.memory.reindex",
+                            other_model,
+                        )
 
             titles = dict(
                 db.execute(

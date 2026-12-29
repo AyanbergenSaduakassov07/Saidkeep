@@ -99,6 +99,7 @@ REVIEWED_CALL_SITES = {
     "memory/org_copilot.py": "excerpts and question redacted",
     "memory/comparator.py": "both claims and both meeting titles redacted",
     "memory/backends/sqlite_index.py": "corpus text and query redacted before embedding",
+    "memory/reindex.py": "n/a - availability probe sends the literal 'probe', no user text",
 }
 
 _CALL = re.compile(r"\bawait\s+\w+\.(generate|extract|embed|transcribe)\(")
