@@ -1,8 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, ChevronRight, FileText, Radio, Upload } from 'lucide-react';
-import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowRight, ChevronRight, FileText, Loader2, Radio, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { ConsentDialog } from '@/components/ConsentDialog';
 import { api, type MeetingSummary } from '@/lib/api';
 import { formatTimestamp } from '@/lib/playback';
 import { useOrgIntelligence } from '@/lib/register';
@@ -235,19 +236,103 @@ export function UpcomingBrief() {
 }
 
 const FIRST_ACTIONS = [
-  { to: '/meetings', icon: Upload, key: 'upload' },
   { to: '/live', icon: Radio, key: 'live' },
   { to: '/library', icon: FileText, key: 'library' },
 ] as const;
 
-/** First run: nothing recorded yet, so offer the three ways in. */
+/** First run: nothing recorded yet, so put upload front and centre alongside the other ways in. */
 export function EmptyWorkspace() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const upload = useMutation({
+    mutationFn: ({
+      file,
+      title,
+      note,
+      language,
+    }: {
+      file: File;
+      title: string;
+      note: string;
+      language: string | null;
+    }) => api.uploadMeeting(file, title, note, language),
+    onSuccess: async (meeting) => {
+      setUploadError(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['meetings'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+      ]);
+      navigate(`/meetings/${meeting.id}`);
+    },
+    onError: (error) =>
+      setUploadError(error instanceof Error ? error.message : t('common.unknownError')),
+  });
+
   return (
     <section data-testid="empty-workspace" className="mt-8">
-      <h2 className="font-display text-lg font-semibold">{t('home.emptyTitle')}</h2>
-      <p className="mt-1 text-sm text-muted-foreground">{t('home.emptyHint')}</p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display text-lg font-semibold">{t('home.emptyTitle')}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{t('home.emptyHint')}</p>
+        </div>
+        <div>
+          <input
+            ref={fileRef}
+            type="file"
+            aria-label={t('home.first.upload')}
+            tabIndex={-1}
+            accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.webm"
+            className="sr-only"
+            data-testid="empty-upload-input"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) setPendingFile(file);
+              event.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            data-testid="empty-upload-cta"
+            disabled={upload.isPending}
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex min-h-11 items-center gap-2 rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground transition-opacity duration-150 hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            {upload.isPending ? (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            ) : (
+              <Upload aria-hidden="true" className="size-4" />
+            )}
+            {t('home.first.upload')}
+          </button>
+        </div>
+      </div>
+
+      {uploadError && (
+        <p role="alert" className="mt-3 text-sm text-destructive">
+          {uploadError}
+        </p>
+      )}
+
       <ul className="mt-4 grid gap-3 sm:grid-cols-3">
+        <li>
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className={cn(
+              CARD,
+              'flex h-full w-full flex-col gap-2 p-6 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            )}
+          >
+            <Upload aria-hidden="true" className="size-5 text-muted-foreground" />
+            <span className="text-sm font-semibold">{t('home.first.upload')}</span>
+            <span className="text-xs text-muted-foreground">{t('home.first.uploadHint')}</span>
+          </button>
+        </li>
         {FIRST_ACTIONS.map(({ to, icon: Icon, key }) => (
           <li key={key}>
             <Link
@@ -264,6 +349,15 @@ export function EmptyWorkspace() {
           </li>
         ))}
       </ul>
+
+      <ConsentDialog
+        file={pendingFile}
+        onCancel={() => setPendingFile(null)}
+        onConfirm={(file, title, note, language) => {
+          setPendingFile(null);
+          upload.mutate({ file, title, note, language });
+        }}
+      />
     </section>
   );
 }

@@ -314,7 +314,8 @@
     "activityLabel": "Meetings per day, last 7 days: {{days}}",
     "viewAll": "View all ({{count}})",
     "showFewer": "Show fewer",
-    "openRisks": "{{count}} open"
+    "openRisks": "{{count}} open",
+    "originalTitle": "Original: {{title}}"
   },
   "quality": {
     "title": "Evidence verification",

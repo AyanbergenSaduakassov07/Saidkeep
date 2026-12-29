@@ -121,6 +121,9 @@ export interface RiskSummary {
   evidence_id: string | null;
   start_ms: number | null;
   verification_status: string | null;
+  source_language?: string | null;
+  title_translation?: string | null;
+  title_translation_language?: string | null;
 }
 
 export interface ExtractionQuality {
@@ -705,7 +708,11 @@ export const api = {
       { display_label: displayLabel },
     ),
   audioUrl: (id: string) => `${BASE}/api/meetings/${id}/audio`,
-  getDashboard: (periodDays = 90) => get<Dashboard>(`/api/dashboard?period_days=${periodDays}`),
+  getDashboard: (periodDays = 90, lang?: string) => {
+    const params = new URLSearchParams({ period_days: String(periodDays) });
+    if (lang) params.set('lang', lang);
+    return get<Dashboard>(`/api/dashboard?${params.toString()}`);
+  },
   getPrivacy: () => get<Privacy>('/api/privacy'),
   listAudit: ({
     action,

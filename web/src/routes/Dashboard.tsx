@@ -69,9 +69,10 @@ const SEVERITY_TONE: Record<string, string> = {
 export function Dashboard() {
   const { t, i18n } = useTranslation();
   const [titleRef, collapsed] = useScrolledPast();
+  const readerLang = (i18n.resolvedLanguage || i18n.language || 'en').split('-')[0].toLowerCase();
   const dashboard = useQuery({
-    queryKey: ['dashboard'],
-    queryFn: () => api.getDashboard(),
+    queryKey: ['dashboard', readerLang],
+    queryFn: () => api.getDashboard(90, readerLang),
   });
   const meetings = useQuery({ queryKey: ['meetings'], queryFn: api.listMeetings });
   // shortcut: counts at most 500 open items (the API cap); add an open count to /api/dashboard if orgs outgrow it.
@@ -273,8 +274,26 @@ export function Dashboard() {
                       {t(`severity.${risk.severity ?? 'low'}`, risk.severity ?? '')}
                     </span>
                     <div className="min-w-0 flex-1">
-                      {/* Risk title is meeting content — never translated. */}
-                      <p className="text-sm font-medium">{risk.title}</p>
+                      {risk.title_translation && risk.title_translation !== risk.title ? (
+                        <>
+                          <p
+                            lang={risk.title_translation_language ?? undefined}
+                            data-testid="risk-title-translated"
+                            className="text-sm font-medium"
+                          >
+                            {risk.title_translation}
+                          </p>
+                          <p
+                            lang={risk.source_language ?? undefined}
+                            data-testid="risk-title-original"
+                            className="mt-0.5 text-xs text-muted-foreground"
+                          >
+                            {t('dashboard.originalTitle', { title: risk.title })}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-sm font-medium">{risk.title}</p>
+                      )}
                       {risk.meeting_id && (
                         <Link
                           to={`/meetings/${risk.meeting_id}`}

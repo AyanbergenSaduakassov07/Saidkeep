@@ -314,7 +314,8 @@
     "activityLabel": "Соңғы 7 күндегі кездесулер саны: {{days}}",
     "viewAll": "Барлығын көрсету ({{count}})",
     "showFewer": "Жасыру",
-    "openRisks": "Ашық: {{count}}"
+    "openRisks": "Ашық: {{count}}",
+    "originalTitle": "Түпнұсқа: {{title}}"
   },
   "quality": {
     "title": "Дәлелдерді тексеру",

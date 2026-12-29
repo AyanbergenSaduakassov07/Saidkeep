@@ -316,7 +316,8 @@
     "activityLabel": "Встреч по дням за последние 7 дней: {{days}}",
     "viewAll": "Показать все ({{count}})",
     "showFewer": "Свернуть",
-    "openRisks": "Открыто: {{count}}"
+    "openRisks": "Открыто: {{count}}",
+    "originalTitle": "Оригинал: {{title}}"
   },
   "quality": {
     "title": "Проверка доказательств",

@@ -28,6 +28,7 @@ from ..database import (
     Risk,
     User,
 )
+from ..live.translate import get_translator
 from ..meetings.commitments import list_commitments
 from ..meetings.scope import resolve_org
 from .scoping import request_db as get_db
@@ -48,6 +49,20 @@ TOP_RISK_SEVERITIES = ("critical", "high")
 
 MAX_PEOPLE = 5
 MAX_RISKS = 5
+_MAX_TRANSLATION_CACHE = 512
+_RISK_TRANSLATION_CACHE: dict[tuple[str, str, str], str] = {}
+
+
+def clear_risk_translation_cache() -> None:
+    """Clear the in-process risk-title translation cache."""
+    _RISK_TRANSLATION_CACHE.clear()
+
+
+def _normalize_lang(value: str | None) -> str | None:
+    if not value:
+        return None
+    base = value.strip().split("-", 1)[0].split("_", 1)[0].lower()
+    return base or None
 
 
 class StatLink(BaseModel):
@@ -96,6 +111,54 @@ class RiskSummary(BaseModel):
     evidence_id: str | None = None
     start_ms: int | None = None
     verification_status: str | None = None
+    source_language: str | None = None
+    title_translation: str | None = None
+    title_translation_language: str | None = None
+
+
+async def _translate_risk_titles(risks: list[RiskSummary], target_lang: str) -> None:
+    """Populate reader-language translations without mutating original risk titles."""
+    pending: list[RiskSummary] = []
+    for risk in risks:
+        if not risk.title or risk.source_language == target_lang:
+            continue
+        cache_key = (risk.title, risk.source_language or "", target_lang)
+        cached = _RISK_TRANSLATION_CACHE.get(cache_key)
+        if cached is not None:
+            risk.title_translation = cached
+            risk.title_translation_language = target_lang
+            continue
+        pending.append(risk)
+
+    if not pending:
+        return
+
+    try:
+        translator = get_translator()
+    except Exception as exc:
+        logger.warning("Risk title translator unavailable (%s)", type(exc).__name__)
+        return
+
+    for risk in pending:
+        cache_key = (risk.title, risk.source_language or "", target_lang)
+        try:
+            translated_map = await translator.translate(
+                risk.title,
+                source=risk.source_language,
+                targets=[target_lang],
+                context=[],
+            )
+        except Exception as exc:
+            logger.warning("Risk title translation failed for %s (%s)", risk.id, type(exc).__name__)
+            continue
+        translated = (translated_map.get(target_lang) or "").strip()
+        if not translated:
+            continue
+        if len(_RISK_TRANSLATION_CACHE) >= _MAX_TRANSLATION_CACHE:
+            _RISK_TRANSLATION_CACHE.clear()
+        _RISK_TRANSLATION_CACHE[cache_key] = translated
+        risk.title_translation = translated
+        risk.title_translation_language = target_lang
 
 
 class ExtractionQuality(BaseModel):
@@ -141,6 +204,7 @@ class DashboardOut(BaseModel):
 async def get_dashboard(
     org_id: str | None = Query(None),
     period_days: int = Query(DEFAULT_PERIOD_DAYS, ge=1, le=3650),
+    lang: str | None = Query(None, max_length=20),
     db: Session = Depends(get_db),
 ) -> DashboardOut:
     """Aggregate stats for the executive dashboard.
@@ -154,6 +218,7 @@ async def get_dashboard(
     meetings = db.query(Meeting).filter(Meeting.org_id == organization.id, Meeting.created_at >= cutoff).all()
     meeting_ids = [m.id for m in meetings]
     meeting_titles = {m.id: m.title for m in meetings}
+    meeting_languages = {m.id: _normalize_lang(m.language) for m in meetings}
 
     decisions = db.query(Decision).filter(Decision.meeting_id.in_(meeting_ids)).all() if meeting_ids else []
 
@@ -193,8 +258,13 @@ async def get_dashboard(
                 evidence_id=evidence.id if evidence else None,
                 start_ms=evidence.start_ms if evidence else None,
                 verification_status=risk.verification_status,
+                source_language=meeting_languages.get(risk.meeting_id),
             )
         )
+
+    target_lang = _normalize_lang(lang)
+    if target_lang and top_risks:
+        await _translate_risk_titles(top_risks, target_lang)
 
     # -- most active people ------------------------------------------------
     people = {u.id: u for u in db.query(User).filter(User.org_id == organization.id).all()}
