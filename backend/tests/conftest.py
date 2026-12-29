@@ -9,10 +9,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import dotenv
 import pytest
 
 from backend import config, database
 
+# backend.main loads the checkout's .env on import; with a real key in it, later tests call the live provider.
+dotenv.load_dotenv = lambda *args, **kwargs: False
 
 @pytest.fixture
 def data_dir(tmp_path: Path):
