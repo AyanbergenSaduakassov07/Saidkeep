@@ -373,7 +373,7 @@ function RecordTabs({ sections, active }: { sections: RecordSection[]; active: s
       aria-label={t('record.sections')}
       data-testid="record-outline"
       className={cn(
-        'pointer-events-auto relative flex max-w-full overflow-x-auto rounded-full p-1 [scrollbar-width:none] sm:w-fit',
+        'pointer-events-auto relative flex min-w-0 max-w-full overflow-x-auto rounded-full p-1 [scrollbar-width:none] sm:w-fit',
         GLASS,
       )}
     >
@@ -401,7 +401,7 @@ function RecordTabs({ sections, active }: { sections: RecordSection[]; active: s
             data-state={selected ? 'active' : 'inactive'}
             data-testid={`tab-${id}`}
             className={cn(
-              'relative flex min-h-9 shrink-0 items-center whitespace-nowrap gap-1.5 rounded-full px-3.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring',
+              'relative flex min-h-9 shrink-0 items-center whitespace-nowrap gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring sm:gap-1.5 sm:px-3.5 sm:text-sm',
               EASE,
               selected && 'text-foreground',
             )}
@@ -750,7 +750,10 @@ function MeetingRecord({
                   <Share aria-hidden="true" />
                 </Button>
               </div>
-              <div className="pt-2" onClickCapture={pauseSpy(spyPausedUntil, setActive)}>
+              <div
+                className="min-w-0 max-w-full pt-2"
+                onClickCapture={pauseSpy(spyPausedUntil, setActive)}
+              >
                 <RecordTabs sections={sections} active={activeId} />
               </div>
             </div>

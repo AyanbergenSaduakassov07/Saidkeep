@@ -192,7 +192,12 @@
     "vagueTitle": "Needs sharpening before approval",
     "vagueConfirm": "Confirm as written",
     "vagueConfirmFailed": "Could not confirm. Try again.",
-    "vague": {"no_owner": "No owner named", "no_deadline": "No deadline", "vague_verb": "Vague wording (\"look into\", \"consider\")", "vague_time": "Vague timing (\"soon\")"},
+    "vague": {
+      "no_owner": "No owner named",
+      "no_deadline": "No deadline",
+      "vague_verb": "Vague wording (\"look into\", \"consider\")",
+      "vague_time": "Vague timing (\"soon\")"
+    },
     "noApprovals": "No approvals recorded.",
     "approvedBy": "Approved by {{name}}",
     "agreedBy": "Agreement recorded by {{name}}",
@@ -315,6 +320,7 @@
     "title": "Evidence verification",
     "reviewAll": "Review all",
     "verifiedOf": "of {{total}} claims classified as verified",
+    "notCheckedYet": "Not checked yet",
     "nothingExtracted": "Nothing extracted yet.",
     "unverifiedNotice": "Some claims have not been checked against the transcript. Treat 'not yet verified' as unknown, not as fine.",
     "needsReview": "{{count}} claim(s) need a human look."
