@@ -1,6 +1,6 @@
 # Saidkeep: two-stage build. The web UI is compiled with Bun, then served by
-# the FastAPI process from a slim Python image. No GPU stack: speech and
-# language work goes to the configured hosted providers.
+# the FastAPI process from a slim Python image. Set INSTALL_LOCAL_ASR=1
+# to include the optional local speech and diarization dependencies.
 
 FROM oven/bun:1 AS web
 WORKDIR /build
@@ -15,8 +15,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r saidkeep && useradd -r -g saidkeep -m saidkeep
 WORKDIR /app
-COPY backend/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
+ARG INSTALL_LOCAL_ASR=0
+COPY backend/requirements.txt backend/requirements-local.txt /tmp/
+RUN set -- -r /tmp/requirements.txt; \
+    if [ "$INSTALL_LOCAL_ASR" = "1" ]; then \
+        set -- "$@" -r /tmp/requirements-local.txt; \
+    fi; \
+    pip install --no-cache-dir "$@"
 COPY --chown=saidkeep:saidkeep backend/ /app/backend/
 COPY --from=web --chown=saidkeep:saidkeep /build/web/dist /app/frontend/
 RUN mkdir -p /app/data && chown saidkeep:saidkeep /app/data
