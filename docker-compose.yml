@@ -39,6 +39,7 @@ services:
       context: .
       args:
         INSTALL_LOCAL_ASR: '1'
+        INSTALL_LOCAL_DIARIZATION: ${INSTALL_LOCAL_DIARIZATION:-0}
     image: ${SAIDKEEP_IMAGE:-saidkeep:onprem}
     container_name: saidkeep-onprem
     restart: unless-stopped
