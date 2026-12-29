@@ -586,8 +586,10 @@ function MeetingRecord({
     queryKey: ['negotiation', data.id],
     queryFn: () => liveApi.negotiation(data.id),
     enabled: canWrite,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 403) && count < 3,
   });
-  const negotiationCount = canWrite ? (negotiation.data?.items.length ?? 0) : 0;
+  const negotiationCount =
+    canWrite && !negotiation.isError ? (negotiation.data?.items.length ?? 0) : 0;
   const minutes = useQuery({
     queryKey: ['minutes', data.id],
     queryFn: () => api.getMinutes(data.id, false, 'en'),

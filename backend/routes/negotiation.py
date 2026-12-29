@@ -25,7 +25,10 @@ def _out(item: NegotiationItem) -> dict:
 
 @router.get("")
 async def list_items(meeting_id: str, db: Session = Depends(request_db)) -> dict:
-    return {"items": [_out(i) for i in svc.list_items(db, db.info["actor"].org_id, meeting_id)]}
+    actor = db.info["actor"]
+    if not actor.can_write:
+        raise HTTPException(403, "Negotiation ledger is restricted to staff")
+    return {"items": [_out(i) for i in svc.list_items(db, actor.org_id, meeting_id)]}
 
 
 @router.post("", status_code=201)

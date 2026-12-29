@@ -163,7 +163,10 @@ def test_top_risks_caches_failure(dashboard_env, monkeypatch):
 
     client, org = dashboard_env
     fake = _FakeTranslator(fail=True)
+    now = [100.0]
     monkeypatch.setattr(dashboard, "get_translator", lambda: fake, raising=False)
+    monkeypatch.setattr(dashboard, "FAILURE_CACHE_TTL_S", 60.0, raising=False)
+    monkeypatch.setattr(dashboard.time, "monotonic", lambda: now[0])
 
     first = client.get("/api/dashboard", params={"org_id": org.id, "lang": "en"})
     second = client.get("/api/dashboard", params={"org_id": org.id, "lang": "en"})
@@ -172,6 +175,12 @@ def test_top_risks_caches_failure(dashboard_env, monkeypatch):
     assert len(fake.calls) == 1
     risks = {r["title"]: r for r in second.json()["top_risks"]}
     assert risks["Срыв срока поставки"]["title_translation"] is None
+
+    # After TTL expires, the failure entry is retried.
+    now[0] += 61.0
+    third = client.get("/api/dashboard", params={"org_id": org.id, "lang": "en"})
+    assert third.status_code == 200
+    assert len(fake.calls) == 2
 
 
 def test_top_risks_enforces_translate_policy(dashboard_env, db, monkeypatch):

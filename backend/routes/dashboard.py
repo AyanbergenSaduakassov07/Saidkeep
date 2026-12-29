@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -54,8 +55,10 @@ MAX_PEOPLE = 5
 MAX_RISKS = 5
 SUPPORTED_LANGS = frozenset({"en", "ru", "kk"})
 TRANSLATION_TIMEOUT_S = 3.0
+FAILURE_CACHE_TTL_S = 60.0
 _MAX_TRANSLATION_CACHE = 512
-_RISK_TRANSLATION_CACHE: dict[tuple[str, str, str], str | None] = {}
+# Maps (redacted_title, source_lang, target_lang) -> (translation_or_none, expires_at_monotonic_or_none).
+_RISK_TRANSLATION_CACHE: dict[tuple[str, str, str], tuple[str | None, float | None]] = {}
 
 
 def clear_risk_translation_cache() -> None:
@@ -66,7 +69,8 @@ def clear_risk_translation_cache() -> None:
 def _store_translation(key: tuple[str, str, str], value: str | None) -> None:
     if len(_RISK_TRANSLATION_CACHE) >= _MAX_TRANSLATION_CACHE:
         _RISK_TRANSLATION_CACHE.clear()
-    _RISK_TRANSLATION_CACHE[key] = value
+    expires_at = None if value is not None else time.monotonic() + FAILURE_CACHE_TTL_S
+    _RISK_TRANSLATION_CACHE[key] = (value, expires_at)
 
 
 def _translator_host(translator) -> str | None:
@@ -145,11 +149,13 @@ async def _translate_risk_titles(risks: list[RiskSummary], target_lang: str, org
         redacted = redact_for_egress(risk.title)
         cache_key = (redacted, risk.source_language or "", target_lang)
         if cache_key in _RISK_TRANSLATION_CACHE:
-            cached = _RISK_TRANSLATION_CACHE[cache_key]
-            if cached:
-                risk.title_translation = cached
-                risk.title_translation_language = target_lang
-            continue
+            cached, expires_at = _RISK_TRANSLATION_CACHE[cache_key]
+            if expires_at is None or time.monotonic() < expires_at:
+                if cached:
+                    risk.title_translation = cached
+                    risk.title_translation_language = target_lang
+                continue
+            del _RISK_TRANSLATION_CACHE[cache_key]
         pending.append((risk, redacted, cache_key))
 
     if not pending:
