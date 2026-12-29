@@ -140,6 +140,7 @@
     "stopped": "Stopped."
   },
   "meetings": {
+    "transcriptHint": "Teams, Meet and Zoom transcripts (.vtt, .srt) work too.",
     "title": "Meetings",
     "empty": "No meetings yet.",
     "emptyHint": "Upload a recording to get started.",
@@ -435,6 +436,8 @@
     "wrongCredentials": "Invalid organization, email or password."
   },
   "consent": {
+    "transcriptDescription": "Before importing “{{name}}”, confirm that everyone in the meeting knew it was being transcribed and agreed.",
+    "transcriptCheckbox": "Everyone in this meeting agreed to have it transcribed and processed here.",
     "titleLabel": "Title",
     "title": "Recording consent",
     "description": "Before uploading “{{name}}”, confirm that everyone in the recording knew it was being recorded and agreed.",

@@ -38,11 +38,11 @@ from ..database import (
     User,
 )
 from ..database.models import Visibility
-from ..meetings import approvals, consent, uploads
+from ..meetings import approvals, consent, transcript_import, uploads
 from ..meetings.board import ensure_board_template, is_board_meeting, polish_minutes, render_minutes, to_markdown
 from ..meetings.catalog import MeetingSort, browse_meetings, meeting_gist
 from ..meetings.copilot import CopilotAnswer, CopilotError, answer_question, stream_answer
-from ..meetings.ingestion import schedule_processing
+from ..meetings.ingestion import schedule_processing, store_imported_transcript
 from ..meetings.prepare import assemble_brief, write_brief
 from ..meetings.scope import rename_meeting, require_record, resolve_org, update_visibility
 from ..meetings.speakers import owner_display_name, rename_speaker, transcript_segments
@@ -302,6 +302,15 @@ async def _store_recording(upload: UploadFile, meeting_id: str, suffix: str) -> 
     return destination
 
 
+def _validate_language(language: str | None) -> None:
+    if language and language not in SPOKEN_LANGUAGES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported language '{language}'. Leave it empty to auto-detect, or use one of: "
+            + ", ".join(sorted(SPOKEN_LANGUAGES)),
+        )
+
+
 @router.post(
     "/upload",
     response_model=MeetingDetail,
@@ -346,12 +355,7 @@ async def upload_meeting(
             detail="Confirm that everyone in the recording consented to it (consent_confirmed=true).",
         )
     suffix = _validate_audio_suffix(file.filename)
-    if language and language not in SPOKEN_LANGUAGES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported language '{language}'. Leave it empty to auto-detect, or use one of: "
-            + ", ".join(sorted(SPOKEN_LANGUAGES)),
-        )
+    _validate_language(language)
     organization = resolve_org(db, actor.org_id, org_id)
     if client_upload_id and (existing := uploads.find_upload(db, actor, client_upload_id)):
         return existing
@@ -403,6 +407,64 @@ async def upload_meeting(
 
     schedule_processing(meeting.id)
     logger.info("Queued meeting %s (%s) for processing", meeting.id, stored.name)
+    return meeting
+
+
+@router.post(
+    "/import-transcript",
+    response_model=MeetingDetail,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(limit_upload)],
+)
+async def import_transcript(
+    file: UploadFile = File(...),
+    title: str = Form(...),
+    org_id: str | None = Form(None),
+    language: str | None = Form(None),
+    consent_confirmed: bool = Form(False),
+    consent_note: str | None = Form(None, max_length=500),
+    visibility: Visibility = Form(Visibility.TEAM),
+    db: Session = Depends(get_db),
+) -> Meeting:
+    """Turn a Teams, Meet or Zoom VTT/SRT export into a meeting, under the same consent gate as audio."""
+    actor = db.info["actor"]
+    if not consent_confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Confirm that everyone in the transcript consented to it (consent_confirmed=true).",
+        )
+    if Path(file.filename or "").suffix.lower() not in transcript_import.ALLOWED_EXTS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Upload a .vtt or .srt transcript.")
+    _validate_language(language)
+    organization = resolve_org(db, actor.org_id, org_id)
+    limit = transcript_import.MAX_TRANSCRIPT_BYTES
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Transcript exceeds the {limit} byte limit.")
+    try:
+        result = transcript_import.parse_transcript(data)
+    except transcript_import.TranscriptError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    result.language = language or None
+
+    meeting = Meeting(
+        org_id=organization.id,
+        title=title,
+        source=MeetingSource.UPLOAD.value,
+        language=result.language,
+        consent_confirmed_at=datetime.now(UTC),
+        consent_note=(consent_note or "").strip() or None,
+        created_by_id=actor.user_id,
+        visibility=visibility.value,
+    )
+    db.add(meeting)
+    db.flush()
+    store_imported_transcript(db, meeting, result)
+    db.commit()
+    db.refresh(meeting)
+
+    schedule_processing(meeting.id)
+    logger.info("Imported transcript for meeting %s: %d segments", meeting.id, len(result.segments))
     return meeting
 
 

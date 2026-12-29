@@ -64,6 +64,13 @@ async def _process_when_a_slot_frees(meeting_id: str) -> None:
         await process_meeting(meeting_id)
 
 
+def store_imported_transcript(db: Session, meeting: Meeting, result: TranscriptionResult) -> None:
+    """Persist a transcript that arrived as text; ``process_meeting`` then only analyzes it."""
+    _write_transcript(db, meeting, result)
+    meeting.status = MeetingStatus.ANALYZING.value
+    meeting.audio_duration_seconds = _duration_seconds(result)
+
+
 def schedule_processing(meeting_id: str) -> None:
     """Hand a meeting off to the background and return immediately.
 
@@ -123,48 +130,18 @@ async def process_meeting(
             logger.warning("Ingestion skipped: meeting %s no longer exists", meeting_id)
             return
 
-        audio_path = config.resolve_storage_path(meeting.recording_path)
-        if audio_path is None:
+        # An imported transcript has segments and no recording: nothing to transcribe, only analyze.
+        imported = (
+            meeting.recording_path is None
+            and db.query(TranscriptSegment.id).filter_by(meeting_id=meeting_id).first() is not None
+        )
+        audio_path = None if imported else config.resolve_storage_path(meeting.recording_path)
+        if not imported and audio_path is None:
             _mark_failed(db, meeting, "Meeting has no recording to process.")
             return
 
-        meeting.status = MeetingStatus.PROCESSING.value
-        meeting.processing_error = None
-        db.commit()
-
-        from . import glossary
-
-        result = await provider.transcribe(
-            audio_path, language=meeting.language, prompt=glossary.asr_prompt(db, meeting.org_id)
-        )
-        diarization = await _try_diarize(provider, audio_path)
-        if diarization is not None:
-            merge_diarization(result, diarization)
-
-        local_diarization = False
-        if result.segments and not any(segment.speaker_label for segment in result.segments):
-            try:
-                local = await get_diarizer().diarize(audio_path)
-                merge_diarization(result, local)
-                local_diarization = bool(local.turns)
-            except Exception as exc:
-                logger.warning("Local diarization failed, keeping the transcript (%s)", type(exc).__name__)
-
-        _write_transcript(db, meeting, result, number_speakers=local_diarization)
-
-        # The transcript is readable now, but an empty report must not look final while the LLM runs.
-        meeting.status = (MeetingStatus.ANALYZING if run_segmentation else MeetingStatus.COMPLETED).value
-        meeting.audio_duration_seconds = _duration_seconds(result)
-        meeting.language = result.language or meeting.language
-        meeting.processing_error = None
-        db.commit()
-
-        logger.info(
-            "Ingested meeting %s: %d segments, %d speakers",
-            meeting_id,
-            len(result.segments),
-            len({s.speaker_label for s in result.segments if s.speaker_label}),
-        )
+        if not imported:
+            await _transcribe_recording(db, meeting, provider, audio_path, run_segmentation)
 
     except Exception as exc:
         logger.exception("Ingestion failed for meeting %s", meeting_id)
@@ -179,6 +156,48 @@ async def process_meeting(
     if run_segmentation:
         await _try_segment(meeting_id)
         await _try_extract(meeting_id)
+
+
+async def _transcribe_recording(
+    db: Session, meeting: Meeting, provider: TranscriptionProvider, audio_path: Path, run_segmentation: bool
+) -> None:
+    meeting.status = MeetingStatus.PROCESSING.value
+    meeting.processing_error = None
+    db.commit()
+
+    from . import glossary
+
+    result = await provider.transcribe(
+        audio_path, language=meeting.language, prompt=glossary.asr_prompt(db, meeting.org_id)
+    )
+    diarization = await _try_diarize(provider, audio_path)
+    if diarization is not None:
+        merge_diarization(result, diarization)
+
+    local_diarization = False
+    if result.segments and not any(segment.speaker_label for segment in result.segments):
+        try:
+            local = await get_diarizer().diarize(audio_path)
+            merge_diarization(result, local)
+            local_diarization = bool(local.turns)
+        except Exception as exc:
+            logger.warning("Local diarization failed, keeping the transcript (%s)", type(exc).__name__)
+
+    _write_transcript(db, meeting, result, number_speakers=local_diarization)
+
+    # The transcript is readable now, but an empty report must not look final while the LLM runs.
+    meeting.status = (MeetingStatus.ANALYZING if run_segmentation else MeetingStatus.COMPLETED).value
+    meeting.audio_duration_seconds = _duration_seconds(result)
+    meeting.language = result.language or meeting.language
+    meeting.processing_error = None
+    db.commit()
+
+    logger.info(
+        "Ingested meeting %s: %d segments, %d speakers",
+        meeting.id,
+        len(result.segments),
+        len({s.speaker_label for s in result.segments if s.speaker_label}),
+    )
 
 
 async def _try_diarize(provider: TranscriptionProvider, audio_path: Path) -> DiarizationResult | None:

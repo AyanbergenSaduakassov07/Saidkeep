@@ -40,6 +40,8 @@ const PIPELINE_STEPS = ['uploaded', 'transcribing', 'extracting', 'ready'] as co
 const ACTIVE_STEP: Record<string, number> = { queued: 1, processing: 1, analyzing: 2 };
 const AUDIO_EXTENSION = /\.(wav|mp3|m4a|ogg|flac|webm|mp4|mov|mkv|aac|opus)$/i;
 
+const isTranscriptFile = (file: File) => /\.(vtt|srt)$/i.test(file.name);
+
 const isMediaFile = (file: File) =>
   file.type.startsWith('audio/') ||
   file.type.startsWith('video/') ||
@@ -208,6 +210,11 @@ export function MeetingsList() {
     // Offline is handled here; react-query would otherwise hold the file in memory until online.
     networkMode: 'always',
     mutationFn: async (consented: Omit<UploadJob, 'stamp'>) => {
+      // Text is small and not queued offline: a failure shows and the user picks the file again.
+      if (isTranscriptFile(consented.file)) {
+        const { file, title, note, language } = consented;
+        return await api.importTranscript(file, title, note, language);
+      }
       const job = { ...consented, stamp: await captureConsent(accountOf(session)) };
       if (navigator.onLine) {
         try {
@@ -252,7 +259,7 @@ export function MeetingsList() {
     const onDrop = (event: DragEvent) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
-      const file = Array.from(event.dataTransfer?.files ?? []).find(isMediaFile);
+      const file = Array.from(event.dataTransfer?.files ?? []).find((f) => isMediaFile(f) || isTranscriptFile(f));
       if (file) setPendingFile(file);
     };
     const onKey = (event: KeyboardEvent) => {
@@ -322,7 +329,7 @@ export function MeetingsList() {
             type="file"
             aria-label={t('nav.upload')}
             tabIndex={-1}
-            accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.webm"
+            accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.webm,.vtt,.srt"
             className="sr-only"
             data-testid="upload-input"
             onChange={(event) => {
@@ -345,6 +352,7 @@ export function MeetingsList() {
             )}
             {upload.isPending ? t('meetings.uploading') : t('nav.upload')}
           </button>
+          <p className="mt-1 text-xs text-muted-foreground">{t('meetings.transcriptHint')}</p>
         </div>
       </div>
 
