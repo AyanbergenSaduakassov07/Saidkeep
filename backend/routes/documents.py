@@ -9,6 +9,7 @@ meeting — worse than no link.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 
@@ -144,7 +145,8 @@ async def upload_document(
     notes: list[str] = []
     chunk_count = 0
     try:
-        report = ingest_document(db, document.id)
+        # Off the event loop: OCR of a scan can take minutes.
+        report = await asyncio.to_thread(ingest_document, db, document.id)
         chunk_count = report.chunks
         notes.extend(report.notes)
     except DocumentError as exc:

@@ -29,6 +29,7 @@ import { FollowUpLetter } from '@/components/FollowUpLetter';
 import { ItemCard, type ItemKind } from '@/components/ItemCard';
 import { GLASS, MeetingRecordActions } from '@/components/MeetingRecordActions';
 import { MeetingRecordPane, useRecordPane } from '@/components/MeetingRecordPane';
+import { NegotiationPanel } from '@/components/NegotiationPanel';
 import { PlayerBar } from '@/components/PlayerBar';
 import { RecordInspector } from '@/components/RecordInspector';
 import { MINUTES_LANGUAGES, MinutesDialog, SummaryPanel } from '@/components/SummaryPanel';
@@ -43,10 +44,13 @@ import {
   type ExtractedItem,
   type MeetingDetail as MeetingData,
   type MeetingIntelligence,
+  type PriorCommitmentMatch,
   type Topic,
   type TranscriptSegment,
 } from '@/lib/api';
 import { formatTimestamp, usePlayback } from '@/lib/playback';
+import { liveApi } from '@/lib/live';
+import { useSession } from '@/lib/session';
 import { utc } from '@/lib/time';
 import { cn } from '@/lib/utils';
 
@@ -83,12 +87,14 @@ function ItemList({
   items,
   kind,
   selectedId,
+  memoryByItem,
   onSelect,
   onSeek,
 }: {
   items: ExtractedItem[];
   kind: ItemKind;
   selectedId: string | null;
+  memoryByItem?: Map<string, PriorCommitmentMatch[]>;
   onSelect: (item: ExtractedItem, kind: ItemKind, trigger: HTMLButtonElement) => void;
   onSeek: (ms: number) => void;
 }) {
@@ -104,6 +110,7 @@ function ItemList({
           item={item}
           kind={kind}
           isSelected={selectedId === item.id}
+          priorMatches={kind === 'commitment' ? memoryByItem?.get(item.id) : undefined}
           onSelect={(event) => onSelect(item, kind, event.currentTarget)}
           onSeek={onSeek}
         />
@@ -442,13 +449,18 @@ function useRecordSections({
   intel,
   isBoard,
   language,
+  negotiationCount,
   listProps,
 }: {
   data: MeetingData;
   intel: MeetingIntelligence | undefined;
   isBoard: boolean;
   language: string;
-  listProps: Pick<Parameters<typeof ItemList>[0], 'selectedId' | 'onSelect' | 'onSeek'>;
+  negotiationCount: number;
+  listProps: Pick<
+    Parameters<typeof ItemList>[0],
+    'selectedId' | 'memoryByItem' | 'onSelect' | 'onSeek'
+  >;
 }): RecordSection[] {
   const { t } = useTranslation();
   const sections: RecordSection[] = [
@@ -491,6 +503,15 @@ function useRecordSections({
       id: 'agreedStaff',
       label: t('agreedStaff.title'),
       content: <AgreedPoints meetingId={data.id} language={language} />,
+    });
+  }
+  // Negotiation ledger is staff-only and shown only when entries exist.
+  if (negotiationCount > 0) {
+    sections.push({
+      id: 'negotiation',
+      label: t('negotiation.title'),
+      count: negotiationCount,
+      content: <NegotiationPanel meetingId={data.id} />,
     });
   }
   // Commitments and topics appear only when the record has them.
@@ -559,7 +580,12 @@ function MeetingRecord({
   };
 
   useEffect(() => {
-    if (!intel || !location.hash.startsWith('#item-action-')) return;
+    if (
+      !intel ||
+      (!location.hash.startsWith('#item-action-') &&
+        !location.hash.startsWith('#item-commitment-'))
+    )
+      return;
     const card = document.getElementById(location.hash.slice(1));
     card?.scrollIntoView({ block: 'center' });
     card?.querySelector<HTMLButtonElement>('[data-testid="item-inspect"]')?.focus({
@@ -567,6 +593,31 @@ function MeetingRecord({
     });
   }, [intel, location]);
 
+  const meetingMemory = useQuery({
+    queryKey: ['meeting-memory', data.id],
+    queryFn: () => api.getMeetingMemory(data.id),
+    enabled: data.status === 'completed' && Boolean(intel?.commitments.length),
+    staleTime: 60_000,
+  });
+  const memoryByItem = useMemo(() => {
+    const grouped = new Map<string, PriorCommitmentMatch[]>();
+    for (const match of meetingMemory.data?.items ?? []) {
+      const list = grouped.get(match.record_id) ?? [];
+      list.push(match);
+      grouped.set(match.record_id, list);
+    }
+    return grouped;
+  }, [meetingMemory.data]);
+
+  const { canWrite } = useSession();
+  const negotiation = useQuery({
+    queryKey: ['negotiation', data.id],
+    queryFn: () => liveApi.negotiation(data.id),
+    enabled: canWrite,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 403) && count < 3,
+  });
+  const negotiationCount =
+    canWrite && !negotiation.isError ? (negotiation.data?.items.length ?? 0) : 0;
   const minutes = useQuery({
     queryKey: ['minutes', data.id],
     queryFn: () => api.getMinutes(data.id, false, 'en'),
@@ -578,8 +629,10 @@ function MeetingRecord({
     intel,
     isBoard: Boolean(minutes.data?.is_board_meeting),
     language,
+    negotiationCount,
     listProps: {
       selectedId: selection?.item.id ?? null,
+      memoryByItem,
       onSelect: (item, kind, trigger) => setSelection({ item, kind, trigger }),
       onSeek: seekToEvidence,
     },
@@ -806,6 +859,9 @@ function MeetingRecord({
       {selection && (
         <RecordInspector
           {...selection}
+          priorMatches={
+            selection.kind === 'commitment' ? memoryByItem.get(selection.item.id) : undefined
+          }
           onClose={() => setSelection(null)}
           onSeek={(ms) => {
             seekToEvidence(ms);

@@ -214,6 +214,15 @@
     "noApprovalVersion": "Нұсқа көрсетілмеген",
     "linkedRecords": "Байланысты жазбалар",
     "noLinkedRecords": "Байланысты жазбалар жоқ.",
+    "memory": {
+      "promisedWeeksAgo_one": "{{count}} апта бұрын уәде етілген",
+      "promisedWeeksAgo_other": "{{count}} апта бұрын уәде етілген",
+      "promisedDaysAgo_one": "{{count}} күн бұрын уәде етілген",
+      "promisedDaysAgo_other": "{{count}} күн бұрын уәде етілген",
+      "promisedEarlier": "Бұрын уәде етілген",
+      "promisedIn": "«{{meeting}}» кездесуінде",
+      "earlierSection": "Алдыңғы кездесулерден"
+    },
     "sections": "Кездесу бөлімдері",
     "pane": "Транскрипт пен сұрақтар",
     "ask": "Сұрау",
@@ -322,7 +331,8 @@
     "activityLabel": "Соңғы 7 күндегі кездесулер саны: {{days}}",
     "viewAll": "Барлығын көрсету ({{count}})",
     "showFewer": "Жасыру",
-    "openRisks": "Ашық: {{count}}"
+    "openRisks": "Ашық: {{count}}",
+    "originalTitle": "Түпнұсқа: {{title}}"
   },
   "quality": {
     "title": "Дәлелдерді тексеру",
@@ -978,6 +988,7 @@
     "reopenDone": "Кездесу қайта ашылды."
   },
   "negotiation": {
+    "title": "Келіссөздер журналы",
     "mode": "Келіссөз режимі: екі тілдік баған және жеңілдіктер журналы",
     "redLines": "Қызыл сызықтар",
     "redLinesHint": "Әр жолға біреуден, ең көбі {{max}} жол, әрқайсысы {{length}} таңбаға дейін. Қонақтар оларды көрмейді.",

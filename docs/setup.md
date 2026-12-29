@@ -12,6 +12,8 @@ just setup
 
 `just setup` creates `.venv`, installs `backend/requirements.txt` plus `pytest`, `pytest-asyncio`, and `ruff`, runs `bun install`, and copies `.env.example` to your local env file if one does not exist.
 
+Optional, for scanned PDFs: local OCR (Kazakh, Russian, English) uses `tesseract` with the `kaz`, `rus`, `eng` language data plus poppler's `pdftoppm` and `pdfinfo` (macOS: `brew install tesseract tesseract-lang poppler`; Debian: `apt-get install tesseract-ocr tesseract-ocr-kaz tesseract-ocr-rus poppler-utils`). Without them, only the PDF text layer is read. The Docker image does not include them.
+
 Generate a key for `SAIDKEEP_API_KEY` (minimum 16 characters; required for any bind other than `127.0.0.1`):
 
 ```bash
@@ -45,7 +47,7 @@ To run the API directly without uvicorn reload:
 Seed a deterministic dataset with three meetings, playable audio, speakers, and cited decisions/commitments:
 
 ```bash
-.venv/bin/python -m backend.seed_demo --data-dir data
+.venv/bin/python -m backend.seed_demo --data-dir data/demo
 # or: just seed-demo
 ```
 

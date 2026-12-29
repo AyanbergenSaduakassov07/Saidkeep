@@ -6,11 +6,13 @@ This document summarizes what data leaves the machine, what controls exist befor
 
 ### Cloud provider mode
 
-When using cloud providers (`anthropic`, `openai`, OpenRouter, `whisper_cloud`, `assemblyai`), the entire meeting leaves the machine during processing:
+When using cloud providers (`anthropic`, `openai`, OpenRouter, `whisper_cloud`, `assemblyai`, Google live ASR, Google Translate), meeting audio and/or text leave the machine during processing:
 
 | Stage | Payload sent | Destination |
 |---|---|---|
-| Transcription | Raw audio bytes | `OPENAI_BASE_URL` (`/audio/transcriptions`) or AssemblyAI |
+| Transcription (batch) | Raw audio bytes | `OPENAI_BASE_URL` (`/audio/transcriptions`) or AssemblyAI |
+| Live ASR (`google_chirp3`) | Live audio stream | `speech.googleapis.com` / `<location>-speech.googleapis.com` |
+| Live translation (`google_translate`) | Transcript segment text | `translation.googleapis.com/language/translate/v2` |
 | Segmentation | Segment text, batched | Embeddings endpoint |
 | Extraction | Full transcript text, per topic | Chat completions endpoint |
 | Topic titling | Up to 2,000 chars of transcript per topic | Chat completions endpoint |
@@ -22,11 +24,11 @@ Speaker labels travel with the transcript text. `Speaker.voice_embedding` (biome
 
 ### Local-only mode
 
-With `AI_PROVIDER=openai_compatible` (e.g. Ollama or vLLM on `127.0.0.1`), `AI_EMBEDDING_PROVIDER=openai_compatible`, `TRANSCRIPTION_PROVIDER=faster_whisper`, and `DIARIZATION_PROVIDER=off` or cached `pyannote_local`, audio and transcript text stay on your host or local network. Set `HF_HUB_OFFLINE=1` after model downloads to prevent update checks to `huggingface.co`. See [providers.md](providers.md).
+With `AI_PROVIDER=openai_compatible` (e.g. Ollama or vLLM on `127.0.0.1`), `AI_EMBEDDING_PROVIDER=openai_compatible`, `TRANSCRIPTION_PROVIDER=faster_whisper`, and `DIARIZATION_PROVIDER=off` or cached `pyannote_local`, audio and transcript text stay on your host or local network. Do **not** enable cloud batch transcription (`whisper_cloud`, `assemblyai`), cloud live ASR (`google_chirp3` to `speech.googleapis.com`), or cloud live translation (`google_translate` to `translation.googleapis.com`). Set `HF_HUB_OFFLINE=1` after model downloads to prevent update checks to `huggingface.co`. See [providers.md](providers.md).
 
 ### Outbound host guard
 
-`validate_inference_base_url()` (`backend/config.py`) restricts outbound endpoints to `api.openai.com`, `api.anthropic.com`, `openrouter.ai`, and loopback addresses (`localhost`, `127.0.0.1`, `::1`). Any other remote host must be explicitly listed in `SAIDKEEP_ALLOWED_INFERENCE_HOSTS`. Plaintext `http://` to any non-loopback host is refused.
+`validate_inference_base_url()` (`backend/config.py`) restricts only LLM and Whisper base URLs to `api.openai.com`, `api.anthropic.com`, `openrouter.ai`, and loopback addresses (`localhost`, `127.0.0.1`, `::1`). Any other remote host must be explicitly listed in `SAIDKEEP_ALLOWED_INFERENCE_HOSTS`. Plaintext `http://` to any non-loopback host is refused. It does **not** gate AssemblyAI, Google Translate (`translation.googleapis.com`), or Google live ASR (`speech.googleapis.com` / `<location>-speech.googleapis.com`).
 
 ## Transcript redaction (`SAIDKEEP_REDACT_TRANSCRIPTS=1`)
 

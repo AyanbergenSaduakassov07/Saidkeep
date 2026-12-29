@@ -90,6 +90,29 @@ export interface MeetingIntelligence {
   commitments: ExtractedItem[];
 }
 
+export interface PriorCommitmentMatch {
+  record_id: string;
+  prior_id: string;
+  prior_kind: string;
+  prior_text: string;
+  prior_status: string;
+  prior_meeting_id: string;
+  prior_meeting_title: string | null;
+  prior_meeting_date: string | null;
+  days_ago: number | null;
+  owner_id: string | null;
+  owner_name: string | null;
+  evidence_id: string | null;
+  start_ms: number | null;
+  score: number;
+  source: 'retrieval' | 'ledger';
+}
+
+export interface MeetingMemory {
+  meeting_id: string;
+  items: PriorCommitmentMatch[];
+}
+
 export interface StatLink {
   path: string;
   query: Record<string, string>;
@@ -121,6 +144,9 @@ export interface RiskSummary {
   evidence_id: string | null;
   start_ms: number | null;
   verification_status: string | null;
+  source_language?: string | null;
+  title_translation?: string | null;
+  title_translation_language?: string | null;
 }
 
 export interface ExtractionQuality {
@@ -699,6 +725,7 @@ export const api = {
     sendJson<MeetingDetail>('PATCH', `/api/meetings/${id}`, { title }),
   deleteMeeting: (id: string) => request<void>(`/api/meetings/${id}`, { method: 'DELETE' }),
   getIntelligence: (id: string) => get<MeetingIntelligence>(`/api/meetings/${id}/intelligence`),
+  getMeetingMemory: (id: string) => get<MeetingMemory>(`/api/meetings/${id}/memory`),
   getTranscript: (id: string) => get<TranscriptSegment[]>(`/api/meetings/${id}/transcript`),
   renameSpeaker: (meetingId: string, orgId: string, speakerId: string, displayLabel: string) =>
     sendJson<{ display_label: string }>(
@@ -707,7 +734,11 @@ export const api = {
       { display_label: displayLabel },
     ),
   audioUrl: (id: string) => `${BASE}/api/meetings/${id}/audio`,
-  getDashboard: (periodDays = 90) => get<Dashboard>(`/api/dashboard?period_days=${periodDays}`),
+  getDashboard: (periodDays = 90, lang?: string) => {
+    const params = new URLSearchParams({ period_days: String(periodDays) });
+    if (lang) params.set('lang', lang);
+    return get<Dashboard>(`/api/dashboard?${params.toString()}`);
+  },
   getPrivacy: () => get<Privacy>('/api/privacy'),
   listAudit: ({
     action,
