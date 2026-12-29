@@ -9,6 +9,66 @@ services:
     volumes:
       - meetingos-data:/app/data
 
+  # On-prem profile: single-host stack with local Ollama and no cloud calls.
+  # Start with: docker compose --profile onprem up --build saidkeep-onprem
+  # (naming the service keeps the default one, which wants the same port, from starting).
+  # shortcut: no transcription yet, the image lacks backend/requirements-local.txt; add a build stage.
+  # shortcut: postgres/redis/minio/keycloak are omitted because backend/ does not use them yet; add once wired.
+  ollama:
+    image: ${OLLAMA_IMAGE:-ollama/ollama:0.6.8}
+    container_name: saidkeep-ollama
+    restart: unless-stopped
+    profiles: ["onprem"]
+    ports:
+      # Published here because saidkeep-onprem shares this container's network namespace.
+      # Ollama's 11434 stays loopback-only inside the shared namespace.
+      - "127.0.0.1:8470:8470"
+    volumes:
+      - ollama-data:/root/.ollama
+    environment:
+      OLLAMA_HOST: "127.0.0.1:11434"
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-16384}
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  saidkeep-onprem:
+    build: .
+    image: ${SAIDKEEP_IMAGE:-saidkeep:onprem}
+    container_name: saidkeep-onprem
+    restart: unless-stopped
+    profiles: ["onprem"]
+    # shortcut: share ollama's loopback namespace so 127.0.0.1 satisfies backend/config.py
+    # validate_inference_base_url and backend/meetings/egress_log.py LOCAL_HOSTS without changing backend/.
+    network_mode: "service:ollama"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      SAIDKEEP_API_KEY: ${SAIDKEEP_API_KEY:-}
+      AI_PROVIDER: openai_compatible
+      AI_EMBEDDING_PROVIDER: openai_compatible
+      OPENAI_COMPATIBLE_BASE_URL: http://127.0.0.1:11434/v1
+      OPENAI_COMPATIBLE_MODEL: ${OPENAI_COMPATIBLE_MODEL:-qwen2.5:7b}
+      OPENAI_COMPATIBLE_EMBEDDING_MODEL: ${OPENAI_COMPATIBLE_EMBEDDING_MODEL:-bge-m3}
+      # shortcut: Dockerfile does not install backend/requirements-local.txt (needed for faster_whisper
+      # and pyannote_local); add an on-prem build stage or install it before offline ASR/diarization.
+      TRANSCRIPTION_PROVIDER: faster_whisper
+      FASTER_WHISPER_MODEL: ${FASTER_WHISPER_MODEL:-large-v3-turbo}
+      DIARIZATION_PROVIDER: ${DIARIZATION_PROVIDER:-off}
+      SAIDKEEP_LIVE_ASR: local
+      SAIDKEEP_LIVE_TRANSLATOR: llm
+      HF_HUB_OFFLINE: "1"
+      # Note: model router policy ("local_only") has NO env var. It is stored per (org, task)
+      # in SQLite via PUT /api/model-policy (backend/ai/router.py, backend/routes/model_policy.py).
+      # shortcut: set local_only for all 6 tasks after startup (see README.md); seed automatically once CLI/env exists.
+    volumes:
+      - meetingos-data:/app/data
+
 volumes:
   # Kept from before the rename so existing installs keep their data.
   meetingos-data:
+  ollama-data:
