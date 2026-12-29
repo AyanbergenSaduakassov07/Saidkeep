@@ -53,12 +53,21 @@ export function QualityIndicator({ quality }: { quality: ExtractionQuality }) {
       ) : (
         <>
           <p className="mt-2 font-display text-[28px] font-semibold tabular-nums leading-tight tracking-tight">
-            {quality.verified_rate === null || quality.unverified === quality.total_items
-              ? '—'
-              : `${Math.round(quality.verified_rate * 100)}%`}
-            <span className="ml-2 font-sans text-sm font-normal text-muted-foreground">
-              {t('quality.verifiedOf', { total: quality.total_items })}
-            </span>
+            {quality.verified_rate === null || quality.unverified === quality.total_items ? (
+              <span
+                data-testid="quality-not-checked"
+                className="text-xl font-medium text-muted-foreground"
+              >
+                {t('quality.notCheckedYet')}
+              </span>
+            ) : (
+              <>
+                {`${Math.round(quality.verified_rate * 100)}%`}
+                <span className="ml-2 font-sans text-sm font-normal text-muted-foreground">
+                  {t('quality.verifiedOf', { total: quality.total_items })}
+                </span>
+              </>
+            )}
           </p>
 
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5">
