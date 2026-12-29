@@ -746,6 +746,7 @@
   "approval": {
     "sign": "ЭЦҚ-мен қол қою",
     "downloadSignature": "Қолтаңбаны жүктеу (.cms)",
+    "downloadSignedPdf": "Қол қойылған PDF жүктеу",
     "sign_not_running": "NCALayer қосылмаған. NCALayer-ді іске қосып, қайталаңыз.",
     "sign_cancelled": "Қол қою тоқтатылды.",
     "sign_failed": "Қол қою мүмкін болмады. Кілтті және хаттама өзгермегенін тексеріңіз.",
@@ -823,7 +824,33 @@
     "telegramLink": "Байланыстыру кодын жасау",
     "telegramUnlink": "Telegram-ды ажырату",
     "telegramUnlinked": "Telegram ажыратылды",
-    "telegramFailed": "Telegram тек командалық аккаунттарға қолжетімді."
+    "telegramFailed": "Telegram тек командалық аккаунттарға қолжетімді.",
+    "bitrix24": {
+      "title": "Bitrix24 вебхукі",
+      "help": "Кіріс вебхук арқылы шешімдер мен тапсырмаларды Bitrix24 жүйесіне жіберіңіз. Бұл баптауды тек әкімшілер көре және өзгерте алады.",
+      "adminOnly": "Bitrix24 интеграциясын тек әкімшілер басқара алады.",
+      "readOnly": "Сіздің рөліңіз тек оқуға арналған. Вебхукті өзгерту үшін әкімшіден сұраңыз.",
+      "loading": "Bitrix24 баптауы тексерілуде…",
+      "loadFailed": "Bitrix24 баптауларын жүктеу мүмкін болмады.",
+      "statusLabel": "Күйі",
+      "statusNotConfigured": "Бапталмаған",
+      "statusOrg": "Осы ұйым үшін бапталған",
+      "statusEnv": "Сервер ортасы арқылы бапталған",
+      "urlLabel": "Кіріс вебхук URL мекенжайы",
+      "placeholder": "https://your-domain.bitrix24.kz/rest/1/…",
+      "secretNote": "Сақталған вебхук URL құпия болып есептеледі және қайта көрсетілмейді.",
+      "showUrl": "Вебхук URL көрсету",
+      "hideUrl": "Вебхук URL жасыру",
+      "save": "Вебхукті сақтау",
+      "saving": "Сақталуда…",
+      "saved": "Bitrix24 вебхукі сақталды",
+      "saveFailed": "Bitrix24 вебхукін сақтау мүмкін болмады. URL мекенжайын тексеріп, қайта көріңіз.",
+      "invalidUrl": "Жарамды HTTPS Bitrix24 кіріс вебхук URL мекенжайын енгізіңіз.",
+      "remove": "Ұйым вебхукін өшіру",
+      "removing": "Өшірілуде…",
+      "removed": "Bitrix24 вебхукі өшірілді",
+      "removeFailed": "Bitrix24 вебхукін өшіру мүмкін болмады."
+    }
   },
   "guestAgreed": {
     "title": "Келісілген тармақтар",

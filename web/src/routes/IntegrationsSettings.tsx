@@ -1,6 +1,7 @@
 import { Copy } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Bitrix24Settings } from '@/components/Bitrix24Settings';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/use-toast';
 import { request } from '@/lib/api';
@@ -96,6 +97,8 @@ export function IntegrationsSettings() {
           {t('integrations.telegramUnlink')}
         </Button>
       </div>
+
+      <Bitrix24Settings />
     </div>
   );
 }
