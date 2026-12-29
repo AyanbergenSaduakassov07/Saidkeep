@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
+
 from playwright.sync_api import Page, WebSocketRoute, sync_playwright
 
-BASE = "http://localhost:5173"
+BASE = os.environ.get("SAIDKEEP_TEST_URL", "http://localhost:5173").rstrip("/")
 PCM_FRAME_BYTES = 1600 * 2  # 100 ms at 16 kHz, two bytes per sample
 
 
