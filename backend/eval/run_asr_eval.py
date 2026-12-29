@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from backend.eval.asr_metrics import cer, wer
+from backend.eval.asr_metrics import LANGUAGES, cer, wer
 
 logger = logging.getLogger("asr_eval")
 
@@ -86,9 +86,10 @@ class Rate:
         return self._mean(self.seconds)
 
 
-def load_manifest(path: Path, langs: list[str], limit: int) -> list[dict]:
-    entries = json.loads(path.read_text(encoding="utf-8"))
-    selected = [entry for entry in entries if entry["lang"] in langs]
+def _limit_per_lang(entries: list[dict], langs: list[str] | None, limit: int | None) -> list[dict]:
+    selected = entries if langs is None else [entry for entry in entries if entry["lang"] in langs]
+    if limit is None:
+        return selected
     # Keep the first `limit` per language rather than globally, so --limit 25
     # with two languages means 25 of each.
     per_lang: dict[str, int] = {}
@@ -100,6 +101,97 @@ def load_manifest(path: Path, langs: list[str], limit: int) -> list[dict]:
         per_lang[entry["lang"]] = seen + 1
         result.append(entry)
     return result
+
+
+def load_manifest(path: Path, langs: list[str], limit: int) -> list[dict]:
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    return _limit_per_lang(entries, langs, limit)
+
+
+def load_fixtures(path: Path, langs: list[str] | None = None, limit: int | None = None) -> list[dict]:
+    """Load and validate offline text fixtures for WER/CER evaluation."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError(f"Fixtures file {path} must contain a JSON list")
+
+    validated: list[dict] = []
+    for index, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Fixture entry {index} must be a JSON object")
+        entry_id = entry.get("id")
+        if not isinstance(entry_id, str) or not entry_id.strip():
+            raise ValueError(f"Fixture entry {index} must have a non-empty string 'id'")
+        lang = entry.get("lang")
+        if not isinstance(lang, str) or lang not in LANGUAGES:
+            raise ValueError(f"Unsupported language in fixture {entry_id!r}: {lang!r}")
+        reference = entry.get("reference")
+        if not isinstance(reference, str) or not reference.strip():
+            raise ValueError(f"Fixture {entry_id!r} must have a non-empty string 'reference'")
+        hypotheses = entry.get("hypotheses")
+        if not isinstance(hypotheses, dict) or not hypotheses:
+            raise ValueError(f"Fixture {entry_id!r} must have a non-empty dict 'hypotheses'")
+        if not all(isinstance(model, str) and model.strip() and isinstance(text, str) for model, text in hypotheses.items()):
+            raise ValueError(f"Fixture {entry_id!r} 'hypotheses' must map non-empty string model names to string text")
+        validated.append(entry)
+
+    return _limit_per_lang(validated, langs, limit)
+
+
+def score_fixtures(entries: list[dict], models: list[str] | None = None) -> list[Rate]:
+    """Score offline fixture hypotheses per model and language without loading ASR models."""
+    available_models = {model for entry in entries for model in entry["hypotheses"]}
+    selected_models = sorted(available_models) if models is None else list(dict.fromkeys(models))
+    unknown_models = [model for model in selected_models if model not in available_models]
+    if unknown_models:
+        raise ValueError(f"Unknown model(s) in fixtures: {', '.join(unknown_models)}")
+
+    rates: dict[tuple[str, str], Rate] = {}
+    for model_name in selected_models:
+        for entry in entries:
+            if model_name not in entry["hypotheses"]:
+                continue
+            lang = entry["lang"]
+            rate = rates.setdefault((model_name, lang), Rate(model=model_name, lang=lang))
+            rate.add(entry["reference"], entry["hypotheses"][model_name], 0.0)
+    return [rates[key] for key in sorted(rates)]
+
+
+def render_fixture_report(rates: list[Rate], fixtures_path: Path) -> str:
+    """Render a markdown report for an offline local-fixture evaluation run."""
+    overall_by_model: dict[str, tuple[list[float], list[float]]] = {}
+    for rate in rates:
+        wers, cers = overall_by_model.setdefault(rate.model, ([], []))
+        wers.extend(rate.wers)
+        cers.extend(rate.cers)
+
+    summary_lines = ["| model | n | WER | CER |", "|---|---|---|---|"]
+    for model_name in sorted(overall_by_model):
+        wers, cers = overall_by_model[model_name]
+        n = len(wers)
+        mean_wer = sum(wers) / n if n else 0.0
+        mean_cer = sum(cers) / n if n else 0.0
+        summary_lines.append(f"| {model_name} | {n} | {mean_wer:.3f} | {mean_cer:.3f} |")
+
+    return "\n".join(
+        [
+            "# ASR eval: Offline local fixture report",
+            "",
+            "Offline local-fixture run: no model downloads, no paid calls, not published FLEURS scores.",
+            "",
+            f"- fixtures: `{fixtures_path}`",
+            f"- date: {datetime.now(UTC).isoformat(timespec='seconds')}",
+            "- WER/CER: mean of per-utterance rates after normalisation (lowercase, punctuation stripped)",
+            "",
+            "## Results by language",
+            "",
+            markdown_table(rates),
+            "",
+            "## Overall mean per model",
+            "",
+            *summary_lines,
+            "",
+        ]
+    )
 
 
 def sha256_of(path: Path) -> str:
@@ -214,11 +306,12 @@ def write_report(path: Path, table: str, settings: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--models", nargs="+", default=["large-v3-turbo", "large-v3"])
-    parser.add_argument("--langs", nargs="+", default=["kk", "ru"], choices=sorted(WHISPER_LANGUAGE))
+    parser.add_argument("--models", nargs="+", default=None)
+    parser.add_argument("--langs", nargs="+", default=None, choices=sorted(WHISPER_LANGUAGE))
     parser.add_argument("--limit", type=int, default=25, help="utterances per language")
     parser.add_argument("--manifest", type=Path, default=MANIFEST_PATH)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
+    parser.add_argument("--fixtures", type=Path, default=None, help="score offline text fixtures (no model downloads)")
     parser.add_argument("--out", type=Path, help="write the markdown report here")
     args = parser.parse_args()
 
@@ -227,13 +320,39 @@ def main() -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     logger.setLevel(logging.INFO)
 
-    entries = load_manifest(args.manifest, args.langs, args.limit)
+    if args.fixtures is not None:
+        entries = load_fixtures(args.fixtures, langs=args.langs, limit=args.limit)
+        if not entries:
+            logger.error("No fixture entries selected from %s for %s.", args.fixtures, args.langs)
+            return 2
+        try:
+            rates = score_fixtures(entries, models=args.models)
+        except ValueError as exc:
+            logger.error("%s", exc)
+            return 2
+        if not rates:
+            logger.error("No fixture scores produced from %s.", args.fixtures)
+            return 2
+        report = render_fixture_report(rates, args.fixtures)
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(report, encoding="utf-8")
+            logger.info("Wrote %s", args.out)
+        print(report)
+        return 0
+
+    models = args.models or ["large-v3-turbo", "large-v3"]
+    langs = args.langs or ["kk", "ru"]
+    args.models = models
+    args.langs = langs
+
+    entries = load_manifest(args.manifest, langs, args.limit)
     if not entries:
-        logger.error("No manifest entries for %s. Run scripts/fetch_fleurs.py first.", args.langs)
+        logger.error("No manifest entries for %s. Run scripts/fetch_fleurs.py first.", langs)
         return 2
 
-    rates: list[Rate] = []
-    for model_name in args.models:
+    rates = []
+    for model_name in models:
         rates.extend(score_model(model_name, entries, args.data_dir))
 
     table = markdown_table(rates)
