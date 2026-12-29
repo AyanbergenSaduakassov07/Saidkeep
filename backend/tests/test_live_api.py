@@ -262,6 +262,16 @@ def test_no_provider_secret_in_viewer_responses(monkeypatch, keyed):
     assert "sk-secret-value" not in body and "sk-secret-value" not in str(started)
 
 
+def test_snapshot_reports_local_only(live, monkeypatch):
+    client, _ = live
+    started = _start(client).json()
+    sid = started["session_id"]
+    monkeypatch.delenv("SAIDKEEP_MODEL_POLICY", raising=False)
+    assert client.get(f"/api/live/view/{sid}/snapshot").json()["local_only"] is False
+    monkeypatch.setenv("SAIDKEEP_MODEL_POLICY", "local_only")
+    assert client.get(f"/api/live/view/{sid}/snapshot").json()["local_only"] is True
+
+
 # -- restart and retention ---------------------------------------------------
 
 

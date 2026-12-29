@@ -16,6 +16,14 @@
   "offline": {
     "message": "You are offline. Changes and new data will load when the connection returns."
   },
+  "uploadQueue": {
+    "title": "Waiting to upload — sends when the connection returns",
+    "discard": "Discard",
+    "discardName": "Discard “{{name}}”",
+    "discardConfirm": "Delete the recording “{{name}}” without uploading it?",
+    "signedOut": "You were signed out before this recording was sent, so it was not kept.",
+    "signOutConfirm": "Recordings have not been uploaded yet. Signing out deletes them. Sign out?"
+  },
   "nav": {
     "brand": "Saidkeep",
     "meetings": "Meetings",

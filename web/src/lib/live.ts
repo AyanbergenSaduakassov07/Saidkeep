@@ -49,6 +49,7 @@ interface Snapshot {
   state: string;
   last_seq: number;
   meeting_id: string;
+  local_only?: boolean;
   segments: Caption[];
 }
 
@@ -149,6 +150,7 @@ export function useLiveCaptions(sessionId: string, token: string | null, lang: s
   const [error, setError] = useState<string | null>(null);
   const [viewers, setViewers] = useState(0);
   const [delayMs, setDelayMs] = useState<number | null>(null);
+  const [localOnly, setLocalOnly] = useState(true);
   const [epoch, setEpoch] = useState(0); // bump to reload snapshot + reconnect
   const reload = useCallback(() => setEpoch((n) => n + 1), []);
   const esRef = useRef<EventSource | null>(null);
@@ -170,6 +172,7 @@ export function useLiveCaptions(sessionId: string, token: string | null, lang: s
       .then((snap) => {
         if (cancelled) return;
         setTitle(snap.title);
+        setLocalOnly(Boolean(snap.local_only));
         setCaptions(snap.segments);
         if (snap.state !== 'live') {
           setState('ended');
@@ -224,5 +227,5 @@ export function useLiveCaptions(sessionId: string, token: string | null, lang: s
     };
   }, [sessionId, token, lang, epoch, reload]);
 
-  return { captions, partial, title, state, error, viewers, delayMs };
+  return { captions, partial, title, state, error, viewers, delayMs, localOnly };
 }

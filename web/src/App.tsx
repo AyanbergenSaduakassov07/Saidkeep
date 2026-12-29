@@ -9,6 +9,7 @@ import { BottomTabs } from './components/BottomTabs';
 import { CommandPalette } from './components/CommandPalette';
 import { Sidebar } from './components/Sidebar';
 import { Toaster } from './components/ui/toaster';
+import { UploadQueue } from './components/UploadQueue';
 import { AuditLog } from './routes/AuditLog';
 import { Commitments } from './routes/Commitments';
 import { Dashboard } from './routes/Dashboard';
@@ -221,6 +222,7 @@ function Shell() {
           >
             {!online && t('offline.message')}
           </div>
+          <UploadQueue />
           {layout === 'phone' && (
             <header
               className="flex h-14 shrink-0 items-center justify-between border-b border-border/70 bg-background/90 px-3 backdrop-blur"

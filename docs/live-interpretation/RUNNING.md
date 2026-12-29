@@ -45,7 +45,9 @@ For the Recall meeting bot, set `RECALL_API_KEY`, `RECALL_REGION` (defaults to `
 
 Saidkeep alongside a local Ollama container, with no cloud providers configured.
 
-**Limit:** this profile has no speech recognition yet (the image does not install `backend/requirements-local.txt`), so audio upload and live captions fail. Text features work.
+The profile sets `SAIDKEEP_MODEL_POLICY=local_only` for every organization and
+installs local speech dependencies. Standalone builds can opt in with
+`docker build --build-arg INSTALL_LOCAL_ASR=1 -t saidkeep:onprem .`.
 
 `.env` must exist and contain `SAIDKEEP_API_KEY` (see the Docker section of `README.md`). Name the service, or the default app also starts and takes the same port.
 
@@ -56,17 +58,17 @@ docker compose --profile onprem exec ollama ollama pull qwen2.5:7b
 docker compose --profile onprem exec ollama ollama pull bge-m3
 ```
 
-The model router policy (`local_only`) has no env var; it is stored per org and task. Set it after startup:
+For offline speech recognition, transfer a self-contained Faster Whisper
+CTranslate2 model directory with files readable by the container user. Set
+`FASTER_WHISPER_MODEL=/app/data/whisper-model` in `.env` before starting the
+service. Copy the directory into the app's persistent data volume after startup:
 
 ```bash
-SAIDKEEP_API_KEY=$(grep '^SAIDKEEP_API_KEY=' .env | tail -1 | cut -d= -f2-)
-for task in live_asr final_asr extract answer translate embed; do
-  curl -fsS -X PUT http://127.0.0.1:8470/api/model-policy \
-    -H "Authorization: Bearer $SAIDKEEP_API_KEY" \
-    -H "Content-Type: application/json" \
-    -d "{\"task\":\"$task\",\"policy\":\"local_only\"}"
-done
+docker compose --profile onprem cp ./whisper-model saidkeep-onprem:/app/data/whisper-model
 ```
+
+The same model serves batch transcription and live captions. Diarization
+defaults to off.
 
 Air-gapped host: build the bundle on a connected machine, then load it on the target.
 

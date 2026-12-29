@@ -77,6 +77,21 @@ def run_migrations(engine) -> None:
     _migrate_record_event_chain(engine, inspector, tables)
     _migrate_sent_once(engine, tables)
     _ensure_column(engine, inspector, tables, "meetings", "closed_at", "closed_at DATETIME")
+    _migrate_client_upload_id(engine, inspector, tables)
+
+
+def _migrate_client_upload_id(engine, inspector, tables: set[str]) -> None:
+    """Idempotency key for resent offline uploads, unique per organisation and uploader."""
+    if "meetings" not in tables:
+        return
+    _ensure_column(engine, inspector, tables, "meetings", "client_upload_id", "client_upload_id VARCHAR")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_meetings_client_upload "
+                "ON meetings (org_id, coalesce(created_by_id, ''), client_upload_id)"
+            )
+        )
 
 
 def _migrate_sent_once(engine, tables: set[str]) -> None:

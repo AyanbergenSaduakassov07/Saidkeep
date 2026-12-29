@@ -215,8 +215,17 @@ class SessionOut(BaseModel):
     auth_required: bool
     authenticated: bool
     teams: bool | None = None
+    org_id: str | None = None
+    user_id: str | None = None  # absent for the shared-key caller
     role: str | None = None
     is_admin: bool | None = None  # same rule as require_admin: the shared-key caller (no user_id) counts as admin
+
+
+async def _served_org_id(request: Request) -> str | None:
+    try:
+        return (await current_org_user(request)).org_id
+    except HTTPException:
+        return None  # several organisations and none pinned: status still answers
 
 
 @router.get("", response_model=SessionOut, response_model_exclude_none=True)
@@ -227,13 +236,23 @@ async def session_status(request: Request) -> SessionOut:
         except HTTPException:
             return SessionOut(auth_required=True, authenticated=False, teams=True)
         admin = actor.user_id is None or actor.role == UserRole.ADMIN.value
-        return SessionOut(auth_required=True, authenticated=True, teams=True, role=actor.role, is_admin=admin)
+        return SessionOut(
+            auth_required=True,
+            authenticated=True,
+            teams=True,
+            role=actor.role,
+            is_admin=admin,
+            org_id=actor.org_id,
+            user_id=actor.user_id,
+        )
     key = configured_key()
     if key is None:
-        return SessionOut(auth_required=False, authenticated=True, is_admin=True)
+        org_id = await _served_org_id(request)
+        return SessionOut(auth_required=False, authenticated=True, is_admin=True, org_id=org_id)
     headers = {k.lower(): v for k, v in request.headers.raw}
     ok = is_authenticated(headers, key)
-    return SessionOut(auth_required=True, authenticated=ok, is_admin=True if ok else None)
+    org_id = await _served_org_id(request) if ok else None
+    return SessionOut(auth_required=True, authenticated=ok, is_admin=True if ok else None, org_id=org_id)
 
 
 @router.post("", status_code=status.HTTP_204_NO_CONTENT)

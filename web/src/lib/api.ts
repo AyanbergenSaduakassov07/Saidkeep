@@ -616,6 +616,8 @@ export interface Session {
   teams?: boolean;
   role?: string;
   is_admin?: boolean;
+  org_id?: string;
+  user_id?: string;
 }
 
 export interface MinuteLine {
@@ -865,6 +867,7 @@ export const api = {
     title: string,
     consentNote: string,
     language: string | null = null,
+    stamp?: { uploadId: string; account: { orgId: string; userId: string | null } | null },
   ): Promise<MeetingDetail> {
     const form = new FormData();
     form.append('file', file);
@@ -872,6 +875,11 @@ export const api = {
     form.append('consent_confirmed', 'true');
     if (consentNote.trim()) form.append('consent_note', consentNote.trim());
     if (language) form.append('language', language);
+    if (stamp) form.append('client_upload_id', stamp.uploadId);
+    if (stamp?.account) {
+      form.append('expected_org_id', stamp.account.orgId);
+      if (stamp.account.userId) form.append('expected_user_id', stamp.account.userId);
+    }
     return request<MeetingDetail>('/api/meetings/upload', { method: 'POST', body: form });
   },
   prepareBrief: (payload: PrepareRequest) =>
