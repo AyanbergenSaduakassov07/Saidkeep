@@ -205,6 +205,11 @@ npm run demo      # four processed demo meetings, opens the browser
 | `npm run dev` | The same stack on your own data in `./data` |
 | `npm run demo:reset` | Reseeds the demo |
 
+The semi-annual execution report is available at `GET /api/reports/execution?year=2026&half=2&language=kk&fmt=pdf`.
+Use `half=1` for January–June and `half=2` for July–December (UTC). The route also accepts
+`fmt=docx` or `fmt=md` and `language=en`, `ru` or `kk`. Generated copies carry an AI draft label.
+The backend PDF test uses Poppler's `pdftotext` (`brew install poppler` on macOS or `apt-get install poppler-utils` on Debian/Ubuntu).
+
 Everything in the demo works except the cross-meeting copilot, which needs an embeddings key. To process your own recordings, add one model key to `.env` (for example `ANTHROPIC_API_KEY`). For transcription, either set `OPENAI_API_KEY` for cloud Whisper or run it locally:
 
 ```bash

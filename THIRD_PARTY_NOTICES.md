@@ -34,3 +34,7 @@ Authors, https://github.com/rsms/inter) and IBM Plex Mono (Copyright © 2017 IBM
 Corp., https://github.com/IBM/plex), taken from the @fontsource 5.3.2 packages.
 Both are licensed under the SIL Open Font License, Version 1.1:
 https://openfontlicense.org/open-font-license-official-text/
+
+## DejaVu Sans
+
+Bundled in `backend/meetings/fonts/` for PDF export. Licence: `backend/meetings/fonts/LICENSE_DEJAVU`.
