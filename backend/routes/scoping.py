@@ -58,7 +58,8 @@ def request_db(connection: HTTPConnection, actor: OrgUser = Depends(current_org_
                     require_record(db, model, value)
         path = connection.url.path
         read = connection.scope["method"] == "GET" or path.endswith(("/ask", "/ask/stream", "/prepare", "/minutes"))
-        if not read and not actor.can_write:
+        # Clearing your own copilot conversation changes no record.
+        if not read and not actor.can_write and not path.endswith("/copilot/thread"):
             raise HTTPException(403, "This account has read-only access.")
         if read:
             action = "listen" if path.endswith("/audio") else "export" if path.endswith("/minutes") else "view"

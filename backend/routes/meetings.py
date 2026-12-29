@@ -37,10 +37,10 @@ from ..database import (
     User,
 )
 from ..database.models import Visibility
-from ..meetings import approvals, consent
+from ..meetings import approvals, consent, copilot_thread
 from ..meetings.board import ensure_board_template, is_board_meeting, polish_minutes, render_minutes, to_markdown
 from ..meetings.catalog import MeetingSort, browse_meetings, meeting_gist
-from ..meetings.copilot import CopilotAnswer, CopilotError, answer_question, stream_answer
+from ..meetings.copilot import CopilotAnswer, CopilotError, answer_question, stream_answer, thread_answers
 from ..meetings.ingestion import schedule_processing
 from ..meetings.prepare import assemble_brief, write_brief
 from ..meetings.scope import rename_meeting, require_record, resolve_org, update_visibility
@@ -864,6 +864,29 @@ async def ask_meeting_stream(meeting_id: str, payload: AskRequest, db: Session =
             yield json.dumps({"type": "error", "detail": str(exc)}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(events(), media_type="application/x-ndjson")
+
+
+class CopilotTurnOut(AskResponse):
+    """A stored question and answer, in the shape ``/ask`` returned it."""
+
+    id: str
+
+
+@router.get("/{meeting_id}/copilot/thread", response_model=list[CopilotTurnOut])
+async def get_copilot_thread(meeting_id: str, db: Session = Depends(get_db)) -> list[CopilotTurnOut]:
+    """The caller's own conversation about this meeting, oldest first."""
+    return [
+        CopilotTurnOut(id=turn_id, **_ask_response(answer).model_dump())
+        for turn_id, answer in thread_answers(db, meeting_id)
+    ]
+
+
+@router.delete("/{meeting_id}/copilot/thread", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_copilot_thread(meeting_id: str, db: Session = Depends(get_db)) -> None:
+    try:
+        copilot_thread.clear_turns(db, meeting_id)
+    except copilot_thread.ThreadHeldError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
 @router.post("", response_model=MeetingDetail, status_code=status.HTTP_501_NOT_IMPLEMENTED)

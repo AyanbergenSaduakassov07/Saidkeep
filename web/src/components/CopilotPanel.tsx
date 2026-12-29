@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ArrowRight,
@@ -48,7 +48,25 @@ const SEND_BUTTON =
  */
 export function CopilotPanel({ meetingId }: { meetingId: string }) {
   const { t } = useTranslation();
-  const [turns, setTurns] = useState<Turn[]>([]);
+  // Turns asked since this panel opened; earlier ones come from the server.
+  const [asked, setTurns] = useState<Turn[]>([]);
+  const queryClient = useQueryClient();
+  const threadKey = ['copilot-thread', meetingId];
+  const saved = useQuery({
+    queryKey: threadKey,
+    queryFn: () => api.copilotThread(meetingId),
+    // Read once per opening: a refetch would repeat the turns already in `asked`.
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+  });
+  const turns: Turn[] = [
+    ...(saved.data ?? []).map((turn) => ({
+      id: turn.id,
+      question: turn.question,
+      response: turn,
+    })),
+    ...asked,
+  ];
   const [draft, setDraft] = useState('');
   const threadRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -77,11 +95,19 @@ export function CopilotPanel({ meetingId }: { meetingId: string }) {
       ),
   });
 
+  const clear = useMutation({
+    mutationFn: () => api.clearCopilotThread(meetingId),
+    onSuccess: () => {
+      queryClient.setQueryData(threadKey, []);
+      setTurns([]);
+    },
+  });
+
   // Keep the newest turn in view, as every chat UI does.
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the thread changes
   useEffect(() => {
     threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: 'smooth' });
-  }, [turns]);
+  }, [asked, saved.data]);
 
   const resizeInput = () => {
     const input = inputRef.current;
@@ -112,8 +138,8 @@ export function CopilotPanel({ meetingId }: { meetingId: string }) {
         {turns.length > 0 && (
           <button
             type="button"
-            onClick={() => setTurns([])}
-            disabled={ask.isPending}
+            onClick={() => clear.mutate()}
+            disabled={ask.isPending || clear.isPending}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-40"
           >
             <RotateCcw aria-hidden="true" className="size-3.5" />
@@ -121,6 +147,11 @@ export function CopilotPanel({ meetingId }: { meetingId: string }) {
           </button>
         )}
       </header>
+      {(clear.isError || saved.isError) && (
+        <p role="alert" className="px-4 pt-2 text-xs text-destructive">
+          {t(clear.isError ? 'copilot.clearError' : 'copilot.historyError')}
+        </p>
+      )}
 
       <div
         ref={threadRef}

@@ -425,7 +425,7 @@ export function MeetingRecordPane({
         />
       )}
       <div hidden={showsTranscript} className="min-h-0 flex-1">
-        <CopilotPanel meetingId={meetingId} />
+        <CopilotPanel key={meetingId} meetingId={meetingId} />
       </div>
     </aside>
   );

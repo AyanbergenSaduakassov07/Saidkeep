@@ -10,7 +10,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 from sqlalchemy.sql.expression import FunctionElement
 
-from ..database import models as m, new_session
+from ..database import CopilotTurn, models as m, new_session
 from .accounts import OrgUser
 
 
@@ -130,6 +130,9 @@ def _criteria(actor: OrgUser):
         ),
     }
     conditions[m.RecordEvent] = m.RecordEvent.org_id == org_id
+    conditions[CopilotTurn] = and_(
+        CopilotTurn.org_id == org_id, CopilotTurn.meeting_id.in_(meetings), CopilotTurn.user_id == actor.user_id
+    )
     # Minutes and follow-up approvals inherit their meeting's visibility (follow-up ids are "{meeting}:{entity}").
     art = m.Approval.artifact_id
     conditions[m.Approval] = and_(

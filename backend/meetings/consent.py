@@ -6,10 +6,12 @@ from __future__ import annotations
 import math
 import re
 
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from ..database import (
     ConsentRecord,
+    CopilotTurn,
     Evidence,
     EvidenceCitation,
     OffRecordGap,
@@ -174,6 +176,13 @@ def purge_extracted(db: Session, gap: OffRecordGap) -> int:
     segment_ids = [s.id for s in segments if overlaps([gap], s)]
     if not segment_ids:
         return 0
+    # A copilot turn citing gapped speech goes; so does one citing nothing, which cannot be ruled out.
+    # Core statements on purpose: the scope policy would limit ORM ones to the acting user's own turns.
+    turns = CopilotTurn.__table__
+    in_meeting = (turns.c.org_id == gap.org_id, turns.c.meeting_id == gap.meeting_id)
+    for turn in db.execute(select(turns.c.id, turns.c.segment_ids).where(*in_meeting)).all():
+        if not turn.segment_ids or set(segment_ids).intersection(turn.segment_ids):
+            db.execute(delete(turns).where(turns.c.id == turn.id))
     evidence_ids = [
         r.evidence_id
         for r in db.query(EvidenceCitation.evidence_id).filter(EvidenceCitation.segment_id.in_(segment_ids))
