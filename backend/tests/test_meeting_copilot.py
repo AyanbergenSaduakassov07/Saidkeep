@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from backend.ai import ProviderError
 from backend.ai.base import Completion, ProviderConfig, Usage
 from backend.database import Meeting, MeetingStatus, Organization, Speaker, TranscriptSegment
 from backend.meetings import copilot
@@ -561,17 +562,19 @@ def test_partial_answer_waits_out_an_escape_split_across_chunks():
 
 
 @pytest.mark.asyncio
-async def test_retrieve_skips_different_embedding_model_with_same_dim(db, meeting):
-    """Two models with the same vector dimension do not share a vector space."""
+async def test_answer_question_reembeds_different_embedding_model_with_same_dim(db, meeting):
+    """After a model change or rename, stale vectors are re-embedded rather than skipped."""
     embedder = FakeEmbedder()
-    question_vec = (await embedder.embed(["sponsor money"]))[0]
-    for seg in db.query(TranscriptSegment).filter_by(meeting_id=meeting.id).all():
-        seg.embedding = copilot.pack_embedding(question_vec)
-        seg.embedding_dim = len(question_vec)
+    segs = db.query(TranscriptSegment).filter_by(meeting_id=meeting.id).order_by(TranscriptSegment.sequence).all()
+    stale_vec = [0.0] * len(FakeEmbedder.VOCAB)
+    for seg in segs:
+        seg.embedding = copilot.pack_embedding(stale_vec)
+        seg.embedding_dim = len(stale_vec)
         seg.embedding_model = "other-embed-v1"
     db.commit()
 
-    llm = FakeLLM(reply("Should not be called.", []))
+    cited_id = segment_id(db, meeting, 3)
+    llm = FakeLLM(reply("Discussed.", [cited_id]))
     result = await copilot.answer_question(
         meeting.id,
         "What about the sponsor money?",
@@ -580,9 +583,39 @@ async def test_retrieve_skips_different_embedding_model_with_same_dim(db, meetin
         embedder=embedder,
     )
 
-    assert result.not_discussed is True
-    assert result.citations == []
-    assert llm.prompts == []
+    assert result.not_discussed is False
+    assert [c.segment_id for c in result.citations] == [cited_id]
+    assert llm.prompts
+    db.expire_all()
+    for seg in db.query(TranscriptSegment).filter_by(meeting_id=meeting.id).all():
+        assert seg.embedding_model == "fake-embed-v1"
+        assert seg.embedding != copilot.pack_embedding(stale_vec)
+
+
+@pytest.mark.asyncio
+async def test_ensure_segment_embeddings_keeps_old_vectors_when_embed_fails(db, meeting):
+    """If re-embedding fails, previously stored vectors and model metadata stay intact."""
+    segs = db.query(TranscriptSegment).filter_by(meeting_id=meeting.id).order_by(TranscriptSegment.sequence).all()
+    old_blob = copilot.pack_embedding([1.0] + [0.0] * (len(FakeEmbedder.VOCAB) - 1))
+    old_dim = len(FakeEmbedder.VOCAB)
+    for seg in segs:
+        seg.embedding = old_blob
+        seg.embedding_dim = old_dim
+        seg.embedding_model = "other-embed-v1"
+    db.commit()
+
+    class FailingEmbedder(FakeEmbedder):
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            raise ProviderError("embedder offline")
+
+    with pytest.raises(ProviderError, match="embedder offline"):
+        await copilot.ensure_segment_embeddings(db, meeting.id, embedder=FailingEmbedder())
+
+    db.expire_all()
+    for seg in db.query(TranscriptSegment).filter_by(meeting_id=meeting.id).all():
+        assert seg.embedding == old_blob
+        assert seg.embedding_dim == old_dim
+        assert seg.embedding_model == "other-embed-v1"
 
 
 def test_retrieve_matches_same_model_and_allows_legacy_none_model(db, meeting):

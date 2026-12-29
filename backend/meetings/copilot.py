@@ -65,6 +65,7 @@ import struct
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from ..ai import LLMProvider, ProviderError, get_embedding_provider, get_llm_provider
@@ -186,8 +187,11 @@ def unpack_embedding(blob: bytes) -> list[float]:
     return list(struct.unpack(f"<{len(blob) // 4}f", blob))
 
 
-def _embedding_model_name(embedder: LLMProvider) -> str:
-    return getattr(embedder.config, "embedding_model", None) or embedder.config.model
+def _embedding_model_name(embedder: LLMProvider) -> str | None:
+    config = getattr(embedder, "config", None)
+    if config is None:
+        return None
+    return getattr(config, "embedding_model", None) or getattr(config, "model", None)
 
 
 async def ensure_segment_embeddings(
@@ -196,15 +200,29 @@ async def ensure_segment_embeddings(
     *,
     embedder: LLMProvider | None = None,
 ) -> int:
-    """Embed any segment of this meeting that has no vector yet.
+    """Embed any segment of this meeting that has no vector yet, or one from another model.
 
     Backfill is lazy and idempotent: segments transcribed before the copilot
-    existed get their vector on the first question asked about the meeting, and
-    every question after that is a pure lookup. Returns the number embedded.
+    existed — or embedded with a different model — get their vector on the next
+    question asked about the meeting, and every question after that is a pure
+    lookup. Returns the number embedded.
     """
+    embedder = embedder or get_embedding_provider()
+    model_name = _embedding_model_name(embedder)
+    stale_filter = (
+        or_(
+            TranscriptSegment.embedding.is_(None),
+            and_(
+                TranscriptSegment.embedding_model.isnot(None),
+                TranscriptSegment.embedding_model != model_name,
+            ),
+        )
+        if model_name is not None
+        else TranscriptSegment.embedding.is_(None)
+    )
     pending = (
         db.query(TranscriptSegment)
-        .filter(TranscriptSegment.meeting_id == meeting_id, TranscriptSegment.embedding.is_(None))
+        .filter(TranscriptSegment.meeting_id == meeting_id, stale_filter)
         .order_by(TranscriptSegment.sequence)
         .all()
     )
@@ -212,12 +230,10 @@ async def ensure_segment_embeddings(
     if not pending:
         return 0
 
-    embedder = embedder or get_embedding_provider()
     vectors = await embedder.embed(redact_many_for_egress([segment.text for segment in pending]))
     if len(vectors) != len(pending):
         raise CopilotError(f"Embedder returned {len(vectors)} vectors for {len(pending)} segments")
 
-    model_name = _embedding_model_name(embedder)
     for segment, vector in zip(pending, vectors, strict=True):
         segment.embedding = pack_embedding(vector)
         segment.embedding_model = model_name
