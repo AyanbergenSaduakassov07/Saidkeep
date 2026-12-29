@@ -1,11 +1,12 @@
 """Engine creation, initialization, and session management."""
 
 import logging
+from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-from .. import config
+from .. import config, datalock
 from .migrations import run_migrations
 from .models import Base, Organization
 
@@ -15,17 +16,32 @@ logger = logging.getLogger(__name__)
 engine = None
 SessionLocal = None
 _db_path = None
+# Held until the process exits, so a restore cannot run under a live server, bot or job.
+_data_lock = None
 
 
 def init_db() -> None:
     """Initialize the database engine, run migrations, and create tables."""
-    global engine, SessionLocal, _db_path
+    global engine, SessionLocal, _db_path, _data_lock
 
+    data_dir = config.get_data_dir()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    lock = datalock.acquire(data_dir, exclusive=False)
+    if _data_lock is not None:
+        _data_lock.close()
+    _data_lock = lock
     _db_path = config.get_db_path()
-    _db_path.parent.mkdir(parents=True, exist_ok=True)
 
+    engine = open_engine(_db_path)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+    logger.info("Database ready: %s", _db_path)
+
+
+def open_engine(db_path: Path) -> Engine:
+    """Open the database at ``db_path`` and bring its schema up to date."""
     engine = create_engine(
-        f"sqlite:///{_db_path}",
+        f"sqlite:///{db_path}",
         connect_args={"check_same_thread": False},
     )
 
@@ -46,15 +62,12 @@ def init_db() -> None:
         cursor.execute("PRAGMA busy_timeout = 30000")
         cursor.close()
 
-    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
     run_migrations(engine)
     Base.metadata.create_all(bind=engine)
     from ..meetings.audit import install_audit_guards
 
     install_audit_guards(engine)
-
-    logger.info("Database ready: %s", _db_path)
+    return engine
 
 
 def ensure_default_org() -> None:
