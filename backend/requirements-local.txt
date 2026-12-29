@@ -1,7 +1,7 @@
 # Optional: local transcription (TRANSCRIPTION_PROVIDER=faster_whisper).
 faster-whisper>=1.2,<2
 # faster-whisper 1.2 calls av.open(metadata_errors=...), which PyAV 16+ removed.
-av>=12,<16
+av>=19.0.2,<20
 
 # Optional: local speaker diarization (DIARIZATION_PROVIDER=pyannote_local).
 pyannote.audio>=3.4,<4
