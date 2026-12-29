@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy.orm import Session
 
 from .. import auth
+from ..ai.router import installation_local_only
 from ..database import Meeting, MeetingSource, MeetingStatus, TranscriptSegment
 from ..database.models import LiveSession, SegmentTranslation, Visibility
 from ..live import access
@@ -429,6 +430,7 @@ async def snapshot(
         "title": meeting.title if meeting else "",
         "state": row.state if runtime is None else "live",
         "source_language": row.source_language,
+        "local_only": installation_local_only(),
         "last_seq": last_seq,
         "segments": [
             {

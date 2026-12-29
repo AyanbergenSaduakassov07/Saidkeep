@@ -102,6 +102,15 @@ def test_join_requires_explicit_consent_and_vendor_key(host):
     assert response.status_code == 503 and "RECALL_API_KEY" in response.text
 
 
+def test_local_only_blocks_recall_connector(host, vendor, monkeypatch):
+    client, path, _ = host
+    monkeypatch.setenv("SAIDKEEP_MODEL_POLICY", "local_only")
+    response = client.post(f"{path}/connectors", json=BODY)
+    assert response.status_code == 503
+    assert "SAIDKEEP_MODEL_POLICY" in response.text
+    assert vendor == []
+
+
 def test_audio_auth_order_reconnect_and_session_end(host, vendor, monkeypatch, db):
     client, path, meeting_id = host
     callback = _join(client, path, vendor)
