@@ -9,10 +9,11 @@ import {
 } from 'lucide-react';
 import type { MouseEventHandler } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ExtractedItem } from '@/lib/api';
+import type { ExtractedItem, PriorCommitmentMatch } from '@/lib/api';
 import { formatTimestamp } from '@/lib/playback';
 import { cn } from '@/lib/utils';
 import { CitationTime } from './CitationTime';
+import { PriorCommitmentBadge } from './PriorCommitmentNotice';
 
 export type ItemKind = 'decision' | 'action' | 'risk' | 'commitment';
 
@@ -42,12 +43,14 @@ export function ItemCard({
   item,
   kind,
   isSelected,
+  priorMatches,
   onSelect,
   onSeek,
 }: {
   item: ExtractedItem;
   kind: ItemKind;
   isSelected?: boolean;
+  priorMatches?: PriorCommitmentMatch[];
   onSelect?: MouseEventHandler<HTMLButtonElement>;
   onSeek?: (ms: number) => void;
 }) {
@@ -173,6 +176,9 @@ export function ItemCard({
       )}
       {item.description && (
         <p className="mt-1 whitespace-pre-line text-sm text-muted-foreground">{item.description}</p>
+      )}
+      {priorMatches && priorMatches.length > 0 && (
+        <PriorCommitmentBadge match={priorMatches[0]} />
       )}
 
       {onSelect && item.source_start_ms !== null && (

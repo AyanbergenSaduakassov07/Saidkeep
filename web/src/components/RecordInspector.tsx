@@ -2,8 +2,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import { api, type ExtractedItem } from '@/lib/api';
+import { api, type ExtractedItem, type PriorCommitmentMatch } from '@/lib/api';
 import { ItemEvidence, type ItemKind } from './ItemCard';
+import { PriorCommitmentsList } from './PriorCommitmentNotice';
 import { RecordApprovals, useRecordDetails } from './RecordApprovals';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
@@ -11,12 +12,14 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 export function RecordInspector({
   item,
   kind,
+  priorMatches,
   trigger,
   onClose,
   onSeek,
 }: {
   item: ExtractedItem;
   kind: ItemKind;
+  priorMatches?: PriorCommitmentMatch[];
   trigger: HTMLButtonElement;
   onClose: () => void;
   onSeek: (ms: number) => void;
@@ -71,6 +74,15 @@ export function RecordInspector({
           </section>
         )}
         <RecordApprovals details={details} />
+        {priorMatches && priorMatches.length > 0 && (
+          <PriorCommitmentsList
+            matches={priorMatches}
+            onNavigate={() => {
+              followingLink.current = true;
+              onClose();
+            }}
+          />
+        )}
         {details.data && (
           <section>
             <h2 className="text-base font-semibold">{t('record.linkedRecords')}</h2>

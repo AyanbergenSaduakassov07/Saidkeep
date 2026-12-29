@@ -45,7 +45,7 @@ To run the API directly without uvicorn reload:
 Seed a deterministic dataset with three meetings, playable audio, speakers, and cited decisions/commitments:
 
 ```bash
-.venv/bin/python -m backend.seed_demo --data-dir data
+.venv/bin/python -m backend.seed_demo --data-dir data/demo
 # or: just seed-demo
 ```
 
