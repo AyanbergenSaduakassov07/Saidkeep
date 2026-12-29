@@ -31,15 +31,57 @@ export const ALL_LANGUAGE_CODES =
     ' ',
   );
 
-const KK_NAMES: Record<string, string> = { en: 'ағылшын', ru: 'орыс', kk: 'қазақ' };
+const KK_NAMES: Record<string, string> = {
+  en: 'ағылшын',
+  ru: 'орыс',
+  kk: 'қазақ',
+  de: 'неміс',
+  fr: 'француз',
+  es: 'испан',
+  it: 'итальян',
+  pt: 'португал',
+  zh: 'қытай',
+  ja: 'жапон',
+  ko: 'корей',
+  ar: 'араб',
+  tr: 'түрік',
+  uz: 'өзбек',
+  ky: 'қырғыз',
+  uk: 'украин',
+  pl: 'поляк',
+  nl: 'нидерланд',
+  sv: 'швед',
+  hi: 'хинди',
+  fa: 'парсы',
+  tg: 'тәжік',
+  az: 'әзірбайжан',
+  tk: 'түрікмен',
+  mn: 'моңғол',
+  he: 'иврит',
+  id: 'индонезия',
+  vi: 'вьетнам',
+  th: 'тай',
+  ro: 'румын',
+  cs: 'чех',
+  el: 'грек',
+  fi: 'фин',
+  no: 'норвег',
+  da: 'дат',
+};
 
 /** Name of a language, written in `displayIn`. Falls back to the code. */
 export function languageName(code: string, displayIn: string): string {
   try {
     const name = new Intl.DisplayNames([displayIn], { type: 'language' }).of(code);
-    if (name && name !== code) return name;
+    if (name && name.toLowerCase() !== code.toLowerCase()) return name;
     // Some ICU builds lack exonyms for kk (they echo the code back): use the built-in table.
-    return KK_NAMES[code] && displayIn === 'kk' ? KK_NAMES[code] : (name ?? code);
+    const isKk = displayIn.split('-')[0].toLowerCase() === 'kk';
+    if (isKk) {
+      const normalized = code.toLowerCase();
+      const base = normalized.split('-')[0];
+      return KK_NAMES[normalized] ?? KK_NAMES[base] ?? name ?? code;
+    }
+    return name ?? code;
   } catch {
     return code;
   }

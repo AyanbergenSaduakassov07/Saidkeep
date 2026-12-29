@@ -28,7 +28,7 @@ export function SettingsLayout() {
         </h1>
         <nav
           aria-label={t('settings.title')}
-          className="mt-4 flex gap-1 overflow-x-auto border-b border-border"
+          className="mt-4 flex flex-wrap gap-1 border-b border-border pb-2 sm:flex-nowrap sm:overflow-x-auto sm:pb-0"
         >
           {SECTIONS.filter(({ to }) => isAdmin || to !== 'audit').map(({ to, labelKey }) => (
             <NavLink
@@ -36,10 +36,10 @@ export function SettingsLayout() {
               to={to}
               className={({ isActive }) =>
                 cn(
-                  '-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium',
+                  'shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm font-medium sm:-mb-px sm:rounded-none sm:border-b-2 sm:px-3 sm:py-2',
                   isActive
-                    ? 'border-foreground text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground',
+                    ? 'bg-secondary text-foreground sm:border-foreground sm:bg-transparent'
+                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground sm:border-transparent sm:hover:bg-transparent',
                 )
               }
             >
