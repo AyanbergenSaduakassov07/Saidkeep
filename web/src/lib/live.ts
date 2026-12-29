@@ -38,6 +38,12 @@ export interface Caption {
   translationFailed?: boolean;
 }
 
+export interface NegotiationItem {
+  id: string;
+  kind: 'red_line' | 'we_gave' | 'they_gave';
+  text: string;
+}
+
 interface Snapshot {
   title: string;
   state: string;
@@ -55,8 +61,18 @@ const post = <T>(path: string, body?: unknown) =>
 
 export const liveApi = {
   languages: () => request<LiveLanguage[]>('/api/live/languages'),
-  start: (body: { title: string; consent_confirmed: boolean; source_language?: string }) =>
-    post<StartedSession>('/api/live/sessions', body),
+  start: (body: {
+    title: string;
+    consent_confirmed: boolean;
+    source_language?: string;
+    red_lines?: string[];
+  }) => post<StartedSession>('/api/live/sessions', body),
+  negotiation: (meetingId: string) =>
+    request<{ items: NegotiationItem[] }>(`/api/meetings/${meetingId}/negotiation`),
+  addNegotiationItem: (meetingId: string, kind: NegotiationItem['kind'], text: string) =>
+    post<NegotiationItem>(`/api/meetings/${meetingId}/negotiation`, { kind, text }),
+  removeNegotiationItem: (meetingId: string, id: string) =>
+    request<void>(`/api/meetings/${meetingId}/negotiation/${id}`, { method: 'DELETE' }),
   end: (id: string) => post<{ meeting_id: string }>(`/api/live/sessions/${id}/end`),
   newLink: (id: string) => post<{ viewer_token: string }>(`/api/live/sessions/${id}/links`),
   revokeLinks: (id: string) => post<{ revoked: number }>(`/api/live/sessions/${id}/links/revoke`),
