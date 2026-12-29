@@ -118,6 +118,8 @@
     "urgent": "Urgent"
   },
   "copilot": {
+    "clearError": "Could not clear the conversation.",
+    "historyError": "Could not load the earlier conversation.",
     "title": "Copilot",
     "placeholder": "Ask about this meeting…",
     "send": "Send",

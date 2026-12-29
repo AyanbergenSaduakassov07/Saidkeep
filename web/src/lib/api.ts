@@ -407,6 +407,10 @@ export interface OrgCitation {
   score: number;
 }
 
+export interface CopilotTurn extends AskResponse {
+  id: string;
+}
+
 export interface OrgAskResponse {
   question: string;
   answer: string;
@@ -853,6 +857,10 @@ export const api = {
   ask: (id: string, question: string) =>
     sendJson<AskResponse>('POST', `/api/meetings/${id}/ask`, { question }),
   askStream,
+  copilotThread: (id: string) =>
+    request<CopilotTurn[]>(`/api/meetings/${id}/copilot/thread`),
+  clearCopilotThread: (id: string) =>
+    request<void>(`/api/meetings/${id}/copilot/thread`, { method: 'DELETE' }),
   askOrg: (question: string, answerLanguage: string) =>
     sendJson<OrgAskResponse>('POST', '/api/copilot/ask', {
       question,

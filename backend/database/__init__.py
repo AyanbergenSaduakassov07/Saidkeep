@@ -5,6 +5,7 @@ get_db`` and ``from .database import Meeting`` without reaching into
 submodules.
 """
 
+from .copilot_thread import CopilotTurn
 from .models import (
     NOTE_KINDS,
     ActionItem,
@@ -73,6 +74,7 @@ def __getattr__(name: str):
 
 
 __all__ = [
+    "CopilotTurn",
     "Approval",
     "ApprovalSignature",
     "ApprovalState",
