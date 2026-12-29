@@ -187,6 +187,9 @@ async def _run_startup(application: FastAPI) -> None:
     """Database init and environment logging. Runs on lifespan entry."""
     import platform
 
+    from .ai.router import installation_local_only
+
+    installation_local_only()
     logger.info("Saidkeep v%s starting up", __version__)
     logger.info(
         "Python %s on %s %s (%s)",
