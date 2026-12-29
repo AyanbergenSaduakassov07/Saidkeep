@@ -45,7 +45,8 @@ OPENAI_COMPATIBLE_EMBEDDING_MODEL=bge-m3
 
 TRANSCRIPTION_PROVIDER=faster_whisper
 FASTER_WHISPER_MODEL=large-v3-turbo
-HF_HUB_OFFLINE=1
+# Uncomment after model weights are cached locally:
+# HF_HUB_OFFLINE=1
 
 DIARIZATION_PROVIDER=off   # or pyannote_local with weights cached locally
 ```

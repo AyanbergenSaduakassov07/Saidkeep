@@ -83,6 +83,13 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
     const onEnded = () => {
       if (!disposed) setPlaying(false);
     };
+    const onError = () => {
+      if (disposed) return;
+      setCanPlay(false);
+      setWaveReady(false);
+      setPlaying(false);
+      setFailed(true);
+    };
 
     audio.addEventListener('loadedmetadata', syncDuration);
     audio.addEventListener('durationchange', syncDuration);
@@ -91,6 +98,7 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
     audio.addEventListener('play', onPlay);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('ended', onEnded);
+    audio.addEventListener('error', onError);
 
     const regions = RegionsPlugin.create();
     const style = getComputedStyle(document.documentElement);
@@ -132,16 +140,12 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
         }
       }
     });
-    wave.on('error', () => {
-      if (!disposed) setFailed(true);
-    });
+    wave.on('error', onError);
 
     // Set src after WaveSurfer.create so its constructor does not schedule a
     // microtask load(), then pass the resolved audio.src so prevSrc matches.
     audio.src = audioUrl;
-    wave.load(audio.src).catch(() => {
-      if (!disposed) setFailed(true);
-    });
+    wave.load(audio.src).catch(onError);
 
     return () => {
       disposed = true;
@@ -155,6 +159,7 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('pause', onPause);
       audio.removeEventListener('ended', onEnded);
+      audio.removeEventListener('error', onError);
       audio.pause();
       audio.removeAttribute('src');
       audio.load();

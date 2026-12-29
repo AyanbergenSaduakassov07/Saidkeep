@@ -17,6 +17,7 @@ import hmac
 import logging
 import os
 import secrets
+import time
 from http.cookies import SimpleCookie
 
 from anyio import CancelScope
@@ -91,11 +92,31 @@ def _is_protected(path: str) -> bool:
     return any(path == p or path.startswith(p + "/") for p in PROTECTED_PREFIXES)
 
 
+LISTEN_DEDUP_SECONDS = 30.0
+
+
 class ApiKeyMiddleware:
     """Pure ASGI so streaming responses (MCP over HTTP) pass through untouched."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
+        self._recent_listens: dict[tuple[object, ...], float] = {}
+
+    def _should_record_access(
+        self, actor: OrgUser, event, ip: str | None, *, guest: bool
+    ) -> bool:
+        if event.action != "listen":
+            return True
+        now = time.monotonic()
+        if len(self._recent_listens) > 1024:
+            cutoff = now - LISTEN_DEDUP_SECONDS
+            self._recent_listens = {k: ts for k, ts in self._recent_listens.items() if ts > cutoff}
+        key = (actor.org_id, actor.user_id, event.object_type, event.object_id, ip, guest)
+        last = self._recent_listens.get(key)
+        if last is not None and now - last < LISTEN_DEDUP_SECONDS:
+            return False
+        self._recent_listens[key] = now
+        return True
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -114,9 +135,9 @@ class ApiKeyMiddleware:
             actor = getattr(connection.state, "org_user", None)
             if event and actor:
                 ip = connection.client.host if connection.client else None
-                await run_in_threadpool(
-                    record_access, actor, event, ip, guest=getattr(connection.state, "guest", False)
-                )
+                guest = getattr(connection.state, "guest", False)
+                if self._should_record_access(actor, event, ip, guest=guest):
+                    await run_in_threadpool(record_access, actor, event, ip, guest=guest)
 
         audit_after_response = False
 
