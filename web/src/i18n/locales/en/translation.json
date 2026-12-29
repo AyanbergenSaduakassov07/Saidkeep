@@ -944,6 +944,7 @@
     "reopenDone": "Meeting reopened."
   },
   "negotiation": {
+    "title": "Negotiation ledger",
     "mode": "Negotiation mode: two language lanes and a concessions ledger",
     "redLines": "Red lines",
     "redLinesHint": "One per line, up to {{max}} lines of {{length}} characters. Guests never see them.",

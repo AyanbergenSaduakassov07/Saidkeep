@@ -29,6 +29,7 @@ import { FollowUpLetter } from '@/components/FollowUpLetter';
 import { ItemCard, type ItemKind } from '@/components/ItemCard';
 import { GLASS, MeetingRecordActions } from '@/components/MeetingRecordActions';
 import { MeetingRecordPane, useRecordPane } from '@/components/MeetingRecordPane';
+import { NegotiationPanel } from '@/components/NegotiationPanel';
 import { PlayerBar } from '@/components/PlayerBar';
 import { RecordInspector } from '@/components/RecordInspector';
 import { MINUTES_LANGUAGES, MinutesDialog, SummaryPanel } from '@/components/SummaryPanel';
@@ -47,6 +48,8 @@ import {
   type TranscriptSegment,
 } from '@/lib/api';
 import { formatTimestamp, usePlayback } from '@/lib/playback';
+import { liveApi } from '@/lib/live';
+import { useSession } from '@/lib/session';
 import { utc } from '@/lib/time';
 import { cn } from '@/lib/utils';
 
@@ -442,12 +445,14 @@ function useRecordSections({
   intel,
   isBoard,
   language,
+  negotiationCount,
   listProps,
 }: {
   data: MeetingData;
   intel: MeetingIntelligence | undefined;
   isBoard: boolean;
   language: string;
+  negotiationCount: number;
   listProps: Pick<Parameters<typeof ItemList>[0], 'selectedId' | 'onSelect' | 'onSeek'>;
 }): RecordSection[] {
   const { t } = useTranslation();
@@ -491,6 +496,15 @@ function useRecordSections({
       id: 'agreedStaff',
       label: t('agreedStaff.title'),
       content: <AgreedPoints meetingId={data.id} language={language} />,
+    });
+  }
+  // Negotiation ledger is staff-only and shown only when entries exist.
+  if (negotiationCount > 0) {
+    sections.push({
+      id: 'negotiation',
+      label: t('negotiation.title'),
+      count: negotiationCount,
+      content: <NegotiationPanel meetingId={data.id} />,
     });
   }
   // Commitments and topics appear only when the record has them.
@@ -567,6 +581,13 @@ function MeetingRecord({
     });
   }, [intel, location]);
 
+  const { canWrite } = useSession();
+  const negotiation = useQuery({
+    queryKey: ['negotiation', data.id],
+    queryFn: () => liveApi.negotiation(data.id),
+    enabled: canWrite,
+  });
+  const negotiationCount = canWrite ? (negotiation.data?.items.length ?? 0) : 0;
   const minutes = useQuery({
     queryKey: ['minutes', data.id],
     queryFn: () => api.getMinutes(data.id, false, 'en'),
@@ -578,6 +599,7 @@ function MeetingRecord({
     intel,
     isBoard: Boolean(minutes.data?.is_board_meeting),
     language,
+    negotiationCount,
     listProps: {
       selectedId: selection?.item.id ?? null,
       onSelect: (item, kind, trigger) => setSelection({ item, kind, trigger }),
