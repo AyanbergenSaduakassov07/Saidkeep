@@ -186,6 +186,10 @@ def unpack_embedding(blob: bytes) -> list[float]:
     return list(struct.unpack(f"<{len(blob) // 4}f", blob))
 
 
+def _embedding_model_name(embedder: LLMProvider) -> str:
+    return getattr(embedder.config, "embedding_model", None) or embedder.config.model
+
+
 async def ensure_segment_embeddings(
     db: Session,
     meeting_id: str,
@@ -213,7 +217,7 @@ async def ensure_segment_embeddings(
     if len(vectors) != len(pending):
         raise CopilotError(f"Embedder returned {len(vectors)} vectors for {len(pending)} segments")
 
-    model_name = getattr(embedder.config, "embedding_model", None) or embedder.config.model
+    model_name = _embedding_model_name(embedder)
     for segment, vector in zip(pending, vectors, strict=True):
         segment.embedding = pack_embedding(vector)
         segment.embedding_model = model_name
@@ -230,6 +234,7 @@ def _retrieve(
     db: Session,
     meeting_id: str,
     *question_vectors: list[float],
+    embedding_model: str | None = None,
 ) -> tuple[list[TranscriptSegment], int]:
     """The segments closest to the question, within budget.
 
@@ -253,6 +258,8 @@ def _retrieve(
     for segment in candidates:
         # A vector from a different model is not comparable to this one.
         if segment.embedding_dim and segment.embedding_dim != len(question_vectors[0]):
+            continue
+        if embedding_model and segment.embedding_model and segment.embedding_model != embedding_model:
             continue
         vector = unpack_embedding(segment.embedding)
         similarity = max(cosine_similarity(vector, question_vector) for question_vector in question_vectors)
@@ -477,7 +484,9 @@ async def _prepare(
         if not question_vectors:
             raise CopilotError("Embedder returned no vector for the question.")
         history = copilot_thread.list_turns(db, meeting_id, HISTORY_TURNS)  # a gap may have purged some
-        segments, considered = _retrieve(db, meeting_id, *question_vectors)
+        segments, considered = _retrieve(
+            db, meeting_id, *question_vectors, embedding_model=_embedding_model_name(embedder)
+        )
         # What the last answer cited stays in view: "who said that?" matches nothing by itself.
         previous = copilot_thread.cited_segments(db, meeting_id, history[-1:])
         merged = {segment.id: segment for segment in [*segments, *previous]}

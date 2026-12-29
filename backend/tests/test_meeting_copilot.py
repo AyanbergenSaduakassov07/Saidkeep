@@ -558,3 +558,45 @@ def test_partial_answer_waits_out_an_escape_split_across_chunks():
     assert copilot.partial_answer('{"answer": "a\\u04') == "a"
     assert copilot.partial_answer('{"answer": "a\\u0436b", "segm') == "aжb"
     assert copilot.partial_answer('{"ans') == ""
+
+
+@pytest.mark.asyncio
+async def test_retrieve_skips_different_embedding_model_with_same_dim(db, meeting):
+    """Two models with the same vector dimension do not share a vector space."""
+    embedder = FakeEmbedder()
+    question_vec = (await embedder.embed(["sponsor money"]))[0]
+    for seg in db.query(TranscriptSegment).filter_by(meeting_id=meeting.id).all():
+        seg.embedding = copilot.pack_embedding(question_vec)
+        seg.embedding_dim = len(question_vec)
+        seg.embedding_model = "other-embed-v1"
+    db.commit()
+
+    llm = FakeLLM(reply("Should not be called.", []))
+    result = await copilot.answer_question(
+        meeting.id,
+        "What about the sponsor money?",
+        db=db,
+        provider=llm,
+        embedder=embedder,
+    )
+
+    assert result.not_discussed is True
+    assert result.citations == []
+    assert llm.prompts == []
+
+
+def test_retrieve_matches_same_model_and_allows_legacy_none_model(db, meeting):
+    dim = len(FakeEmbedder.VOCAB)
+    vec = [1.0] + [0.0] * (dim - 1)
+    segs = db.query(TranscriptSegment).filter_by(meeting_id=meeting.id).order_by(TranscriptSegment.sequence).all()
+    for seg in segs:
+        seg.embedding = copilot.pack_embedding(vec)
+        seg.embedding_dim = dim
+        seg.embedding_model = "other-embed-v1"
+    segs[0].embedding_model = "fake-embed-v1"
+    segs[1].embedding_model = None  # legacy row with matching dim
+    db.commit()
+
+    chosen, considered = copilot._retrieve(db, meeting.id, vec, embedding_model="fake-embed-v1")
+    assert considered == len(segs)
+    assert [seg.id for seg in chosen] == [segs[0].id, segs[1].id]
