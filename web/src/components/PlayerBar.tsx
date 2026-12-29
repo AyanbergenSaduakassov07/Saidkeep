@@ -140,12 +140,16 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
         }
       }
     });
-    wave.on('error', onError);
+    wave.on('error', () => {
+      if (!disposed) setFailed(true);
+    });
 
     // Set src after WaveSurfer.create so its constructor does not schedule a
     // microtask load(), then pass the resolved audio.src so prevSrc matches.
     audio.src = audioUrl;
-    wave.load(audio.src).catch(onError);
+    wave.load(audio.src).catch(() => {
+      if (!disposed) setFailed(true);
+    });
 
     return () => {
       disposed = true;
