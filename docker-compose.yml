@@ -1,10 +1,15 @@
 services:
   saidkeep:
-    build: .
+    build:
+      context: .
+      args:
+        INSTALL_QUEUE: ${INSTALL_QUEUE:-0}
     container_name: saidkeep
     restart: unless-stopped
     ports:
       - "127.0.0.1:8470:8470"
+    environment:
+      SAIDKEEP_REDIS_URL: ${SAIDKEEP_REDIS_URL:-}
     env_file: .env
     volumes:
       - meetingos-data:/app/data
@@ -12,7 +17,7 @@ services:
   # On-prem profile: single-host stack with local Ollama and no cloud calls.
   # Start with: docker compose --profile onprem up --build saidkeep-onprem
   # (naming the service keeps the default one, which wants the same port, from starting).
-  # shortcut: postgres/redis/minio/keycloak are omitted because backend/ does not use them yet; add once wired.
+  # shortcut: postgres/minio/keycloak are omitted because backend/ does not use them yet; add once wired.
   ollama:
     image: ${OLLAMA_IMAGE:-ollama/ollama:0.6.8}
     container_name: saidkeep-ollama
@@ -67,7 +72,45 @@ services:
     volumes:
       - meetingos-data:/app/data
 
+  # Opt-in job queue profile: Redis + arq worker sharing the data volume.
+  # Start with: INSTALL_QUEUE=1 SAIDKEEP_REDIS_URL=redis://redis:6379/0 docker compose --profile queue up --build
+  redis:
+    image: ${REDIS_IMAGE:-redis:7-alpine}
+    container_name: saidkeep-redis
+    restart: unless-stopped
+    profiles: ["queue"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+  saidkeep-worker:
+    build:
+      context: .
+      args:
+        INSTALL_QUEUE: "1"
+    image: ${SAIDKEEP_WORKER_IMAGE:-saidkeep:queue}
+    container_name: saidkeep-worker
+    restart: unless-stopped
+    profiles: ["queue"]
+    env_file: .env
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      SAIDKEEP_REDIS_URL: ${SAIDKEEP_REDIS_URL:-redis://redis:6379/0}
+    volumes:
+      - meetingos-data:/app/data
+    command: ["python", "-m", "backend.meetings.jobs", "--data-dir", "/app/data"]
+    healthcheck:
+      disable: true
+
 volumes:
   # Kept from before the rename so existing installs keep their data.
   meetingos-data:
   ollama-data:
+  redis-data:

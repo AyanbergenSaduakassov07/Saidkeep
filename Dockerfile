@@ -1,7 +1,8 @@
 # Saidkeep: two-stage build. The web UI is compiled with Bun, then served by
 # the FastAPI process from a slim Python image. Set INSTALL_LOCAL_ASR=1 for
-# local faster-whisper transcription and INSTALL_LOCAL_DIARIZATION=1 to also
-# install CPU PyTorch and pyannote.audio speaker diarization.
+# local faster-whisper transcription, INSTALL_LOCAL_DIARIZATION=1 to also
+# install CPU PyTorch and pyannote.audio speaker diarization, and
+# INSTALL_QUEUE=1 to install the optional arq/Redis job queue worker deps.
 
 FROM oven/bun:1 AS web
 WORKDIR /build
@@ -18,10 +19,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
 WORKDIR /app
 ARG INSTALL_LOCAL_ASR=0
 ARG INSTALL_LOCAL_DIARIZATION=0
-COPY backend/requirements.txt backend/requirements-local.txt /tmp/
+ARG INSTALL_QUEUE=0
+COPY backend/requirements.txt backend/requirements-local.txt backend/requirements-queue.txt /tmp/
 RUN set -eu; \
     case "$INSTALL_LOCAL_ASR" in 0|1) ;; *) echo "INSTALL_LOCAL_ASR must be 0 or 1 (got: $INSTALL_LOCAL_ASR)" >&2; exit 1 ;; esac; \
     case "$INSTALL_LOCAL_DIARIZATION" in 0|1) ;; *) echo "INSTALL_LOCAL_DIARIZATION must be 0 or 1 (got: $INSTALL_LOCAL_DIARIZATION)" >&2; exit 1 ;; esac; \
+    case "$INSTALL_QUEUE" in 0|1) ;; *) echo "INSTALL_QUEUE must be 0 or 1 (got: $INSTALL_QUEUE)" >&2; exit 1 ;; esac; \
     if [ "$INSTALL_LOCAL_ASR" = "1" ] || [ "$INSTALL_LOCAL_DIARIZATION" = "1" ]; then \
         apt-get update \
         && apt-get install -y --no-install-recommends ffmpeg libsndfile1 \
@@ -37,7 +40,10 @@ RUN set -eu; \
         grep -E '^(pyannote\.audio|torchaudio|huggingface-hub)([<>=!~ ]|$)' /tmp/requirements-local.txt > /tmp/requirements-local-diarization.txt; \
         pip install --no-cache-dir -r /tmp/requirements-local-diarization.txt; \
     fi; \
-    rm -f /tmp/requirements.txt /tmp/requirements-local.txt /tmp/requirements-local-asr.txt /tmp/requirements-local-diarization.txt
+    if [ "$INSTALL_QUEUE" = "1" ]; then \
+        pip install --no-cache-dir -r /tmp/requirements-queue.txt; \
+    fi; \
+    rm -f /tmp/requirements.txt /tmp/requirements-local.txt /tmp/requirements-queue.txt /tmp/requirements-local-asr.txt /tmp/requirements-local-diarization.txt
 COPY --chown=saidkeep:saidkeep backend/ /app/backend/
 COPY --from=web --chown=saidkeep:saidkeep /build/web/dist /app/frontend/
 RUN mkdir -p /app/data && chown saidkeep:saidkeep /app/data
