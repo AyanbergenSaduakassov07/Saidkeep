@@ -39,6 +39,7 @@ import { languageName, SUPPORTED_LANGUAGES } from '@/i18n';
 import { api, type Dashboard } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+import { countQueued, endSession, rememberSignedIn } from '@/lib/uploadQueue';
 
 interface NavItem {
   to: string;
@@ -236,6 +237,12 @@ function SignOutRow() {
   const session = useQuery({ queryKey: ['session'], queryFn: api.getSession });
   const logout = useMutation({
     mutationFn: api.logout,
+    // Queued audio goes as soon as the user chooses to leave, even if the request then fails.
+    onMutate: async () => {
+      rememberSignedIn(false);
+      // Blocked storage must not keep the user signed in: there is no queue to clear then.
+      await endSession().catch((error: unknown) => console.warn('Upload queue not cleared', error));
+    },
     // Refetch the session first so the gate swaps to the login screen, then
     // drop cached meeting data so it is not sitting in memory behind it.
     onSuccess: async () => {
@@ -250,7 +257,11 @@ function SignOutRow() {
     <button
       type="button"
       disabled={logout.isPending}
-      onClick={() => logout.mutate()}
+      onClick={async () => {
+        const unsent = await countQueued().catch(() => 0);
+        if (unsent && !window.confirm(t('uploadQueue.signOutConfirm'))) return;
+        logout.mutate();
+      }}
       className={cn(rowClass, quietRow)}
     >
       <LogOut aria-hidden="true" className="size-4 shrink-0" />

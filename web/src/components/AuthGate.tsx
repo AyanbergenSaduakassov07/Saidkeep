@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiError, api, UNAUTHORIZED_EVENT } from '@/lib/api';
+import { accountOf, bindSession, rememberSignedIn, wasSignedIn } from '@/lib/uploadQueue';
 
 const SESSION_KEY = ['session'];
 
@@ -18,12 +19,30 @@ const SESSION_KEY = ['session'];
 export function AuthGate({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const session = useQuery({ queryKey: SESSION_KEY, queryFn: api.getSession, retry: false });
+  // Cold start with no network: open the shell so a recording can still be queued; the server
+  // checks the session before accepting it. Decided once: children re-running this query reset
+  // its error state, so deciding from that would mount and unmount them forever.
+  const [offlineStart] = useState(() => !navigator.onLine && wasSignedIn());
 
   useEffect(() => {
     const recheck = () => queryClient.invalidateQueries({ queryKey: SESSION_KEY });
     window.addEventListener(UNAUTHORIZED_EVENT, recheck);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, recheck);
   }, [queryClient]);
+
+  const authenticated = session.data?.authenticated;
+  useEffect(() => {
+    if (authenticated !== undefined) rememberSignedIn(authenticated);
+  }, [authenticated]);
+  const { orgId, userId } = accountOf(session.data) ?? {};
+  useEffect(() => {
+    if (!orgId) return;
+    bindSession({ orgId, userId: userId ?? null }).catch((error: unknown) =>
+      console.warn('Upload queue unavailable', error),
+    );
+  }, [orgId, userId]);
+
+  if (!session.data && offlineStart) return <>{children}</>;
 
   if (session.isLoading) {
     return (

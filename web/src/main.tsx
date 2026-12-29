@@ -8,6 +8,13 @@ import './i18n';
 import './index.css';
 import './lib/theme';
 
+// Production only: a cached shell would fight Vite's dev server.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker
+    .register('/sw.js')
+    .catch((error: unknown) => console.warn('Service worker not registered', error));
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

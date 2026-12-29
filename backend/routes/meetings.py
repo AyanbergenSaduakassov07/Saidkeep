@@ -21,6 +21,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import config
@@ -37,7 +38,7 @@ from ..database import (
     User,
 )
 from ..database.models import Visibility
-from ..meetings import approvals, consent
+from ..meetings import approvals, consent, uploads
 from ..meetings.board import ensure_board_template, is_board_meeting, polish_minutes, render_minutes, to_markdown
 from ..meetings.catalog import MeetingSort, browse_meetings, meeting_gist
 from ..meetings.copilot import CopilotAnswer, CopilotError, answer_question, stream_answer
@@ -316,6 +317,9 @@ async def upload_meeting(
     consent_note: str | None = Form(None, max_length=500),
     visibility: Visibility = Form(Visibility.TEAM),
     attendee_names: list[SpeakerName] | None = Form(None, max_length=100, description="Names in first-speaking order"),
+    client_upload_id: str | None = Form(None, pattern=r"^[A-Za-z0-9-]{16,64}$"),
+    expected_org_id: str | None = Form(None, max_length=64),
+    expected_user_id: str | None = Form(None, max_length=64),
     db: Session = Depends(get_db),
 ) -> Meeting:
     """Accept a recording and queue it for processing.
@@ -328,7 +332,14 @@ async def upload_meeting(
     disk. Transcription runs in the background — a meeting recording takes
     minutes to transcribe, which is far longer than any client will hold a
     request open.
+
+    ``expected_org_id``/``expected_user_id`` name the account that consented; a
+    queued upload sent under another one is refused. Resending a
+    ``client_upload_id`` returns the meeting it already created.
     """
+    actor = db.info["actor"]
+    if not uploads.is_same_account(actor, expected_org_id, expected_user_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This recording was confirmed under a different account.")
     if not consent_confirmed:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -341,7 +352,9 @@ async def upload_meeting(
             detail=f"Unsupported language '{language}'. Leave it empty to auto-detect, or use one of: "
             + ", ".join(sorted(SPOKEN_LANGUAGES)),
         )
-    organization = resolve_org(db, db.info["actor"].org_id, org_id)
+    organization = resolve_org(db, actor.org_id, org_id)
+    if client_upload_id and (existing := uploads.find_upload(db, actor, client_upload_id)):
+        return existing
 
     meeting = Meeting(
         org_id=organization.id,
@@ -354,9 +367,16 @@ async def upload_meeting(
         created_by_id=db.info["actor"].user_id,
         visibility=visibility.value,
         attendee_names=attendee_names,
+        client_upload_id=client_upload_id,
     )
     db.add(meeting)
-    db.flush()  # assign the id that names the file on disk
+    try:
+        db.flush()  # assign the id that names the file on disk
+    except IntegrityError:
+        db.rollback()  # the same upload arrived twice at once
+        if client_upload_id and (existing := uploads.find_upload(db, actor, client_upload_id)):
+            return existing
+        raise
 
     try:
         stored = await _store_recording(file, meeting.id, suffix)

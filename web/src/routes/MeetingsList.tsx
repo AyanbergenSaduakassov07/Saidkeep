@@ -13,6 +13,14 @@ import { toast } from '@/components/ui/use-toast';
 import { languageName } from '@/i18n';
 import { ApiError, api, type MeetingListEntry, type MeetingSort } from '@/lib/api';
 import { formatTimestamp } from '@/lib/playback';
+import { useSession } from '@/lib/session';
+import {
+  accountOf,
+  captureConsent,
+  enqueueUpload,
+  SessionEndedError,
+  type UploadJob,
+} from '@/lib/uploadQueue';
 import { cn } from '@/lib/utils';
 
 const STATUS_STYLES: Record<string, string> = {
@@ -167,6 +175,7 @@ export function MeetingsList() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
+  const { session } = useSession();
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [search, setSearch] = useState('');
@@ -196,24 +205,30 @@ export function MeetingsList() {
   const hasNextPage = (meetings.data?.length ?? 0) > PAGE_SIZE;
 
   const upload = useMutation({
-    mutationFn: ({
-      file,
-      title,
-      note,
-      language,
-    }: {
-      file: File;
-      title: string;
-      note: string;
-      language: string | null;
-    }) => api.uploadMeeting(file, title, note, language),
+    // Offline is handled here; react-query would otherwise hold the file in memory until online.
+    networkMode: 'always',
+    mutationFn: async (consented: Omit<UploadJob, 'stamp'>) => {
+      const job = { ...consented, stamp: await captureConsent(accountOf(session)) };
+      if (navigator.onLine) {
+        try {
+          return await api.uploadMeeting(job.file, job.title, job.note, job.language, job.stamp);
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error; // the server answered: show why
+        }
+      }
+      await enqueueUpload(job);
+      return null;
+    },
     onSuccess: async (meeting) => {
       setUploadError(null);
+      if (!meeting) return;
       setTracked((current) => ({ ...current, [meeting.id]: meeting.title }));
       await queryClient.invalidateQueries({ queryKey: ['meetings'] });
     },
-    onError: (error) =>
-      setUploadError(error instanceof Error ? error.message : t('common.unknownError')),
+    onError: (error) => {
+      if (error instanceof SessionEndedError) setUploadError(t('uploadQueue.signedOut'));
+      else setUploadError(error instanceof Error ? error.message : t('common.unknownError'));
+    },
   });
 
   // Search as you type, debounced.
