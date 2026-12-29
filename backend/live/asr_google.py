@@ -9,6 +9,7 @@ import string
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
+from ..ai.router import enforce_installation
 from ..meetings.egress_log import CallRecord, logged_call
 from .asr import _END, BYTES_PER_MS, SAMPLE_RATE, _QueueASR
 from .languages import codes
@@ -86,6 +87,7 @@ class GoogleChirpASR(_QueueASR):
         location = os.environ.get("SAIDKEEP_LIVE_GOOGLE_LOCATION") or "us"
         recognizer = os.environ.get("SAIDKEEP_LIVE_GOOGLE_RECOGNIZER") or "_"
         self._endpoint = "speech.googleapis.com" if location == "global" else f"{location}-speech.googleapis.com"
+        enforce_installation(self._endpoint)  # Google credential discovery can use the network.
         self._client, self._request, self._transient = _google_client(self._endpoint)
         self._config = self._request(
             recognizer=f"projects/{project}/locations/{location}/recognizers/{recognizer}",

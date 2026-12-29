@@ -290,6 +290,16 @@ class Meeting(Base):
     """A single meeting: its scheduling metadata, its audio, and its outcome."""
 
     __tablename__ = "meetings"
+    __table_args__ = (
+        # coalesce: the shared-key caller has no user id, and NULLs never collide.
+        Index(
+            "uq_meetings_client_upload",
+            "org_id",
+            text("coalesce(created_by_id, '')"),
+            "client_upload_id",
+            unique=True,
+        ),
+    )
 
     id = Column(String, primary_key=True, default=_uuid)
     org_id = Column(String, ForeignKey("organizations.id"), nullable=False, index=True)
@@ -323,6 +333,8 @@ class Meeting(Base):
     # how ("verbal at start", "calendar notice"). Uploads without it are refused.
     consent_confirmed_at = Column(DateTime(timezone=True), nullable=True)
     consent_note = Column(String, nullable=True)
+
+    client_upload_id = Column(String, nullable=True)  # makes a resent offline upload return this row
 
     # Legal hold: while set, retention and deletion must leave the meeting alone.
     legal_hold_at = Column(DateTime(timezone=True), nullable=True)

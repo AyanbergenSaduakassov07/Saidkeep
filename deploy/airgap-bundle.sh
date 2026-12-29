@@ -11,9 +11,9 @@
 #   OPENAI_COMPATIBLE_MODEL           (default: qwen2.5:7b)
 #   OPENAI_COMPATIBLE_EMBEDDING_MODEL (default: bge-m3)
 #
-# shortcut: faster-whisper and pyannote Hugging Face weights are not bundled
-# yet (the base Dockerfile omits backend/requirements-local.txt, and pyannote
-# requires a gated HF token); extend this script once an offline ASR image exists.
+# shortcut: local ASR dependencies are installed in the image, but speech model
+# weights must be transferred separately; automate that when the bundle supports
+# selecting speech models and supplying gated Hugging Face credentials.
 # shortcut: saves images for the host architecture only; set
 # DOCKER_DEFAULT_PLATFORM when targeting another CPU/OS.
 # shortcut: sha256 checksums only; add cosign verification for signed supply chain.
@@ -33,7 +33,7 @@ MODELS_DIR="$OUT_DIR/ollama-models"
 mkdir -p "$IMAGES_DIR" "$MODELS_DIR"
 
 echo "Building app image: $SAIDKEEP_IMAGE"
-docker build -t "$SAIDKEEP_IMAGE" "$ROOT_DIR"
+docker build --build-arg INSTALL_LOCAL_ASR=1 -t "$SAIDKEEP_IMAGE" "$ROOT_DIR"
 
 echo "Pulling Ollama image: $OLLAMA_IMAGE"
 docker pull "$OLLAMA_IMAGE"

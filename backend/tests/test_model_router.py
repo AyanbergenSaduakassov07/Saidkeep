@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, Mock
+
 import pytest
 
 from backend.ai import router
@@ -58,8 +60,11 @@ def test_local_only_blocks_every_cloud_provider(db, org, task):
     ],
 )
 @pytest.mark.asyncio
-async def test_providers_refuse_when_local_only(db, org, task, call):
-    router.set_policy(db, org.id, task, router.LOCAL_ONLY)
+@pytest.mark.parametrize("installation", [False, True])
+async def test_providers_refuse_when_local_only(db, org, task, call, installation, monkeypatch):
+    router.set_policy(db, org.id, task, router.CLOUD_ALLOWED if installation else router.LOCAL_ONLY)
+    if installation:
+        monkeypatch.setenv("SAIDKEEP_MODEL_POLICY", "local_only")
     for provider in CLOUD:
         with pytest.raises(router.PolicyError):
             await call(provider)
@@ -94,12 +99,16 @@ def test_unknown_host_counts_as_cloud(host):
 
 
 @pytest.mark.asyncio
-async def test_final_asr_and_stream_blocked_through_real_providers(db, org, tmp_path):
+@pytest.mark.parametrize("installation", [False, True])
+async def test_final_asr_and_stream_blocked_through_real_providers(db, org, tmp_path, installation, monkeypatch):
     from backend.transcription.base import TranscriptionConfig
     from backend.transcription.providers.whisper_cloud_provider import WhisperCloudProvider
 
-    router.set_policy(db, org.id, "final_asr", router.LOCAL_ONLY)
-    router.set_policy(db, org.id, "answer", router.LOCAL_ONLY)
+    if installation:
+        monkeypatch.setenv("SAIDKEEP_MODEL_POLICY", "local_only")
+    else:
+        router.set_policy(db, org.id, "final_asr", router.LOCAL_ONLY)
+        router.set_policy(db, org.id, "answer", router.LOCAL_ONLY)
     whisper = WhisperCloudProvider(TranscriptionConfig(name="whisper_cloud", model="w", api_key_env="X"))
     audio = tmp_path / "a.wav"
     audio.write_bytes(b"x")
@@ -134,3 +143,57 @@ def test_only_admins_manage_policy(data_dir):
         assert client.put("/api/model-policy", json={"task": "bogus", "policy": "local_only"}).status_code == 422
         rows = {r["task"]: r["policy"] for r in client.get("/api/model-policy").json()}
         assert rows["embed"] == "local_only" and rows["answer"] == "cloud_allowed"
+
+
+def test_install_policy_overrides_stored_and_missing_policies(db, org, monkeypatch):
+    router.set_policy(db, org.id, "answer", router.CLOUD_ALLOWED, "custom-model")
+    monkeypatch.setenv("SAIDKEEP_MODEL_POLICY", "local_only")
+    assert all(policy.policy == router.LOCAL_ONLY for policy in router.list_policies(db, org.id).values())
+    assert router.get_policy(db, org.id, "answer").model == "custom-model"
+    assert router.get_policy(db, "new-org", "answer").policy == router.LOCAL_ONLY
+    with pytest.raises(ValueError, match="SAIDKEEP_MODEL_POLICY"):
+        router.set_policy(db, org.id, "answer", router.CLOUD_ALLOWED)
+    with pytest.raises(router.PolicyError):
+        router.resolve(db, org.id, "answer", CLOUD[0])
+
+    local = OpenAICompatibleProvider(_cfg("openai_compatible", "http://localhost:11434/v1"))
+    assert router.resolve(db, org.id, "answer", local).policy == router.LOCAL_ONLY
+    router.enforce("answer", "localhost")
+    monkeypatch.delenv("SAIDKEEP_MODEL_POLICY")
+    assert router.get_policy(db, org.id, "answer") == router.Resolution(router.CLOUD_ALLOWED, "custom-model")
+
+
+@pytest.mark.asyncio
+async def test_install_policy_blocks_google_asr_before_loading_credentials(monkeypatch):
+    from backend.live import asr_google
+
+    monkeypatch.setenv("SAIDKEEP_MODEL_POLICY", "local_only")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "unused.json")
+    client_factory = Mock(side_effect=AssertionError("cloud client initialized"))
+    monkeypatch.setattr(asr_google, "_google_client", client_factory)
+    with pytest.raises(router.PolicyError):
+        await asr_google.GoogleChirpASR().start(language=None)
+    client_factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_install_policy_blocks_google_translate(monkeypatch):
+    from backend.live.translate import GoogleTranslator
+
+    monkeypatch.setenv("SAIDKEEP_MODEL_POLICY", "local_only")
+    translate_client = Mock(post=AsyncMock(side_effect=AssertionError("cloud request sent")))
+    translator = GoogleTranslator(api_key="test-key", client=translate_client)
+    with pytest.raises(router.PolicyError):
+        await translator.translate("hello", source="en", targets=["ru"], context=[])
+    translate_client.post.assert_not_awaited()
+
+
+def test_invalid_install_policy_fails_startup(data_dir, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.app import create_app
+
+    monkeypatch.setenv("SAIDKEEP_MODEL_POLICY", "local-ony")
+    with pytest.raises(ValueError, match="SAIDKEEP_MODEL_POLICY"), TestClient(create_app()):
+        pytest.fail("invalid model policy reached startup")

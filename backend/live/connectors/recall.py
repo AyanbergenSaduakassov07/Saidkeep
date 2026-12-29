@@ -19,6 +19,7 @@ from uuid import UUID
 from httpx import AsyncClient, RequestError, Response
 from pydantic import BaseModel, ValidationError
 
+from ...ai.router import PolicyError, enforce_installation
 from ...meetings.egress_log import logged_call
 from .base import ConnectorError, ConnectorUnavailableError
 
@@ -38,13 +39,17 @@ class _Bot(BaseModel):
 
 class RecallConnector:
     def __init__(self, *, route_prefix: str, token: str, org_id: str, meeting_id: str) -> None:
-        self._key = os.environ.get("RECALL_API_KEY", "").strip()
-        if not self._key or not self._key.isascii() or not self._key.isprintable() or " " in self._key:
-            raise ConnectorUnavailableError("Set a valid RECALL_API_KEY to use the meeting bot.")
         region = os.environ.get("RECALL_REGION", "us-east-1")
         if region not in REGIONS:
             raise ConnectorUnavailableError("RECALL_REGION must be a supported Recall region.")
         self._host = f"{region}.recall.ai"
+        try:
+            enforce_installation(self._host)
+        except PolicyError as exc:
+            raise ConnectorUnavailableError(str(exc)) from exc
+        self._key = os.environ.get("RECALL_API_KEY", "").strip()
+        if not self._key or not self._key.isascii() or not self._key.isprintable() or " " in self._key:
+            raise ConnectorUnavailableError("Set a valid RECALL_API_KEY to use the meeting bot.")
         self._websocket_base = _websocket_base() + route_prefix
         self._token = token
         self._org_id = org_id

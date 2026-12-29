@@ -1,6 +1,7 @@
 # Saidkeep: two-stage build. The web UI is compiled with Bun, then served by
-# the FastAPI process from a slim Python image. No GPU stack: speech and
-# language work goes to the configured hosted providers.
+# the FastAPI process from a slim Python image. Set INSTALL_LOCAL_ASR=1 for
+# local faster-whisper transcription and INSTALL_LOCAL_DIARIZATION=1 to also
+# install CPU PyTorch and pyannote.audio speaker diarization.
 
 FROM oven/bun:1 AS web
 WORKDIR /build
@@ -15,8 +16,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r saidkeep && useradd -r -g saidkeep -m saidkeep
 WORKDIR /app
-COPY backend/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
+ARG INSTALL_LOCAL_ASR=0
+ARG INSTALL_LOCAL_DIARIZATION=0
+COPY backend/requirements.txt backend/requirements-local.txt /tmp/
+RUN set -eu; \
+    case "$INSTALL_LOCAL_ASR" in 0|1) ;; *) echo "INSTALL_LOCAL_ASR must be 0 or 1 (got: $INSTALL_LOCAL_ASR)" >&2; exit 1 ;; esac; \
+    case "$INSTALL_LOCAL_DIARIZATION" in 0|1) ;; *) echo "INSTALL_LOCAL_DIARIZATION must be 0 or 1 (got: $INSTALL_LOCAL_DIARIZATION)" >&2; exit 1 ;; esac; \
+    if [ "$INSTALL_LOCAL_ASR" = "1" ] || [ "$INSTALL_LOCAL_DIARIZATION" = "1" ]; then \
+        apt-get update \
+        && apt-get install -y --no-install-recommends ffmpeg libsndfile1 \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi; \
+    pip install --no-cache-dir -r /tmp/requirements.txt; \
+    if [ "$INSTALL_LOCAL_ASR" = "1" ]; then \
+        grep -E '^(faster-whisper|av)([<>=!~ ]|$)' /tmp/requirements-local.txt > /tmp/requirements-local-asr.txt; \
+        pip install --no-cache-dir -r /tmp/requirements-local-asr.txt; \
+    fi; \
+    if [ "$INSTALL_LOCAL_DIARIZATION" = "1" ]; then \
+        pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torchaudio<2.9"; \
+        grep -E '^(pyannote\.audio|torchaudio|huggingface-hub)([<>=!~ ]|$)' /tmp/requirements-local.txt > /tmp/requirements-local-diarization.txt; \
+        pip install --no-cache-dir -r /tmp/requirements-local-diarization.txt; \
+    fi; \
+    rm -f /tmp/requirements.txt /tmp/requirements-local.txt /tmp/requirements-local-asr.txt /tmp/requirements-local-diarization.txt
 COPY --chown=saidkeep:saidkeep backend/ /app/backend/
 COPY --from=web --chown=saidkeep:saidkeep /build/web/dist /app/frontend/
 RUN mkdir -p /app/data && chown saidkeep:saidkeep /app/data

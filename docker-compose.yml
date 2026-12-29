@@ -12,7 +12,6 @@ services:
   # On-prem profile: single-host stack with local Ollama and no cloud calls.
   # Start with: docker compose --profile onprem up --build saidkeep-onprem
   # (naming the service keeps the default one, which wants the same port, from starting).
-  # shortcut: no transcription yet, the image lacks backend/requirements-local.txt; add a build stage.
   # shortcut: postgres/redis/minio/keycloak are omitted because backend/ does not use them yet; add once wired.
   ollama:
     image: ${OLLAMA_IMAGE:-ollama/ollama:0.6.8}
@@ -36,7 +35,11 @@ services:
       start_period: 10s
 
   saidkeep-onprem:
-    build: .
+    build:
+      context: .
+      args:
+        INSTALL_LOCAL_ASR: '1'
+        INSTALL_LOCAL_DIARIZATION: ${INSTALL_LOCAL_DIARIZATION:-0}
     image: ${SAIDKEEP_IMAGE:-saidkeep:onprem}
     container_name: saidkeep-onprem
     restart: unless-stopped
@@ -54,17 +57,13 @@ services:
       OPENAI_COMPATIBLE_BASE_URL: http://127.0.0.1:11434/v1
       OPENAI_COMPATIBLE_MODEL: ${OPENAI_COMPATIBLE_MODEL:-qwen2.5:7b}
       OPENAI_COMPATIBLE_EMBEDDING_MODEL: ${OPENAI_COMPATIBLE_EMBEDDING_MODEL:-bge-m3}
-      # shortcut: Dockerfile does not install backend/requirements-local.txt (needed for faster_whisper
-      # and pyannote_local); add an on-prem build stage or install it before offline ASR/diarization.
       TRANSCRIPTION_PROVIDER: faster_whisper
       FASTER_WHISPER_MODEL: ${FASTER_WHISPER_MODEL:-large-v3-turbo}
       DIARIZATION_PROVIDER: ${DIARIZATION_PROVIDER:-off}
       SAIDKEEP_LIVE_ASR: local
       SAIDKEEP_LIVE_TRANSLATOR: llm
       HF_HUB_OFFLINE: "1"
-      # Note: model router policy ("local_only") has NO env var. It is stored per (org, task)
-      # in SQLite via PUT /api/model-policy (backend/ai/router.py, backend/routes/model_policy.py).
-      # shortcut: set local_only for all 6 tasks after startup (see README.md); seed automatically once CLI/env exists.
+      SAIDKEEP_MODEL_POLICY: local_only
     volumes:
       - meetingos-data:/app/data
 
