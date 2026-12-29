@@ -12,6 +12,36 @@ Only one language model provider and one transcription provider need credentials
 
 `AI_EMBEDDING_PROVIDER` can be set separately when the text model provider does not serve embeddings (for example `AI_PROVIDER=anthropic` with `AI_EMBEDDING_PROVIDER=openai`, or `AI_EMBEDDING_PROVIDER=openai_compatible` with Ollama `bge-m3`).
 
+### Local embeddings (`bge-m3`) without paid credits
+
+The text model can stay in the cloud while embeddings run locally:
+
+```bash
+ollama pull bge-m3
+```
+
+```dotenv
+AI_EMBEDDING_PROVIDER=openai_compatible
+OPENAI_COMPATIBLE_BASE_URL=http://127.0.0.1:11434/v1
+OPENAI_COMPATIBLE_EMBEDDING_MODEL=bge-m3
+```
+
+After changing the embedding model, re-embed what is already stored (from the repository root, same environment as the server):
+
+```bash
+uv run python -m backend.memory.reindex
+```
+
+It checks the model answers before changing anything. Vectors from another model are never compared; until you re-index, those records are found by keyword only. Meeting-copilot segment vectors are cleared and rebuilt on the next question.
+
+If the embedding model is unreachable or blocked by `local_only`:
+
+- cross-meeting search and copilot use keyword matching only, and new records are indexed without vectors (re-index to add them);
+- the verifier confirms items whose quote is in the cited segment and leaves the rest unverified;
+- decision linking, which needs vectors, is skipped.
+
+The similarity thresholds were not calibrated for `bge-m3`.
+
 ## Transcription (`TRANSCRIPTION_PROVIDER`)
 
 | `TRANSCRIPTION_PROVIDER` | Env vars | Notes |
