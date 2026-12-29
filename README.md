@@ -252,6 +252,34 @@ Upgrading from MeetingOS: `--remove-orphans` stops the old `meetingos` container
 </details>
 
 <details>
+<summary><b>💾 Backup and restore</b></summary>
+
+```bash
+python -m backend.backup create ~/saidkeep-backup.tar.gz     # the server may keep running
+python -m backend.backup restore ~/saidkeep-backup.tar.gz    # stop the server first
+```
+
+Both use `./data`; pass `--data-dir` for another one. The archive holds the database, `recordings/` and `documents/`, but not `.env`. `create` fails if a file the database refers to is missing, and `restore` checks every file against the archive's manifest. Stop the server and anything else using the data (Telegram bot, scheduled jobs) before restoring. It is not encrypted and contains every recording and transcript, so store it accordingly.
+
+`restore` refuses a non-empty data directory unless you add `--force`, which moves the current database and uploads to `pre-restore-*` inside it (delete that folder once you have checked the result). A backup from an older version is migrated during the restore; one this version cannot run on is refused. If a restore is killed half-way, the next start of the server (or the next `create` or `restore`) first puts the previous data back.
+
+With Docker:
+
+```bash
+docker compose exec saidkeep python -m backend.backup create /tmp/backup.tar.gz --data-dir /app/data
+docker compose cp saidkeep:/tmp/backup.tar.gz ./saidkeep-backup.tar.gz
+
+docker compose stop
+docker compose run --rm -v "$PWD/saidkeep-backup.tar.gz:/tmp/backup.tar.gz:ro" saidkeep \
+  python -m backend.backup restore /tmp/backup.tar.gz --data-dir /app/data --force
+docker compose up -d
+```
+
+On Linux the container user may not be able to read your owner-only backup file: `chmod a+r` it for the restore, then `chmod 600` again.
+
+</details>
+
+<details>
 <summary><b>🏠 Fully local, air-gapped</b></summary>
 
 ```bash
