@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from . import __version__, auth, config, database
+from .observability import JsonLogFormatter, RequestObservabilityMiddleware
 from .routes import register_routers
 
 
@@ -35,9 +36,16 @@ class ColoredFormatter(logging.Formatter):
         return super().format(record)
 
 
-# Configure logging to match uvicorn's format with colors
+def _build_log_formatter() -> logging.Formatter:
+    """Select structured JSON logs when SAIDKEEP_LOG_FORMAT=json, else colored text."""
+    if os.environ.get("SAIDKEEP_LOG_FORMAT", "").strip().lower() == "json":
+        return JsonLogFormatter()
+    return ColoredFormatter("%(levelname)s:     %(message)s")
+
+
+# Configure logging to match uvicorn's format with colors (or JSON when enabled)
 handler = logging.StreamHandler(sys.stderr)
-handler.setFormatter(ColoredFormatter("%(levelname)s:     %(message)s"))
+handler.setFormatter(_build_log_formatter())
 logging.basicConfig(
     level=logging.INFO,
     handlers=[handler],
@@ -96,8 +104,10 @@ def create_app() -> FastAPI:
     )
 
     # Starlette wraps each added middleware around the previous ones, so CORS
-    # (added second) is outermost: preflights and 401s still get CORS headers.
+    # (added last) is outermost: preflights and 401s still get CORS headers,
+    # and RequestObservabilityMiddleware records 401s from ApiKeyMiddleware too.
     application.add_middleware(auth.ApiKeyMiddleware)
+    application.add_middleware(RequestObservabilityMiddleware)
     _configure_cors(application)
     application.include_router(auth.router)
     register_routers(application)

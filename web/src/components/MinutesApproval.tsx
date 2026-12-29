@@ -40,12 +40,17 @@ const bodyOf = (minutes: Minutes) =>
   minutes.approval?.text ?? minutes.markdown.replace(/^> .*\n\n/, '');
 
 export function MinutesApproval({ minutes }: { minutes: Minutes }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { isAdmin, canWrite } = useSession();
   const queryClient = useQueryClient();
   const [text, setText] = useState<string | null>(null);
   const [name, setName] = useState('');
   const approval = minutes.approval;
+  const lang = i18n.resolvedLanguage?.startsWith('ru')
+    ? 'ru'
+    : i18n.resolvedLanguage?.startsWith('kk')
+      ? 'kk'
+      : 'en';
 
   const act = useMutation({
     mutationFn: async (step: 'save' | 'review' | 'approve') => {
@@ -136,12 +141,20 @@ export function MinutesApproval({ minutes }: { minutes: Minutes }) {
             </Button>
           )}
           {approval?.state === 'signed' && (
-            <a
-              className="text-sm underline"
-              href={`/api/approvals/${encodeURIComponent(approval.id)}/signature.cms`}
-            >
-              {t('approval.downloadSignature')}
-            </a>
+            <>
+              <a
+                className="text-sm underline"
+                href={`/api/approvals/${encodeURIComponent(approval.id)}/signature.cms`}
+              >
+                {t('approval.downloadSignature')}
+              </a>
+              <a
+                className="text-sm underline"
+                href={`/api/approvals/${encodeURIComponent(approval.id)}/signature.pdf?language=${encodeURIComponent(lang)}`}
+              >
+                {t('approval.downloadSignedPdf')}
+              </a>
+            </>
           )}
         </div>
       )}

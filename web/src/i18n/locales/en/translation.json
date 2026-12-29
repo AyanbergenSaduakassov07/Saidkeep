@@ -756,6 +756,7 @@
   "approval": {
     "sign": "Sign with ЭЦП",
     "downloadSignature": "Download signature (.cms)",
+    "downloadSignedPdf": "PDF with signature details",
     "sign_not_running": "NCALayer is not running. Start NCALayer and try again.",
     "sign_cancelled": "Signing was cancelled.",
     "sign_failed": "Signing failed. Check the key and that the minutes were not changed.",
@@ -833,7 +834,33 @@
     "telegramLink": "Generate link code",
     "telegramUnlink": "Unlink Telegram",
     "telegramUnlinked": "Telegram unlinked",
-    "telegramFailed": "Telegram is available for team accounts only."
+    "telegramFailed": "Telegram is available for team accounts only.",
+    "bitrix24": {
+      "title": "Bitrix24 webhook",
+      "help": "Push decisions and tasks to Bitrix24 through an incoming webhook. Only administrators can view or change this setting.",
+      "adminOnly": "Only administrators can manage the Bitrix24 integration.",
+      "readOnly": "Your role is read-only. Ask an administrator to change the webhook.",
+      "loading": "Checking Bitrix24 configuration…",
+      "loadFailed": "Could not load Bitrix24 settings.",
+      "statusLabel": "Status",
+      "statusNotConfigured": "Not configured",
+      "statusOrg": "Configured for this organization",
+      "statusEnv": "Configured via server environment",
+      "urlLabel": "Incoming webhook URL",
+      "placeholder": "https://your-domain.bitrix24.com/rest/1/…",
+      "secretNote": "The saved webhook URL is treated as a secret and is never displayed again.",
+      "showUrl": "Show webhook URL",
+      "hideUrl": "Hide webhook URL",
+      "save": "Save webhook",
+      "saving": "Saving…",
+      "saved": "Bitrix24 webhook saved",
+      "saveFailed": "Could not save the Bitrix24 webhook. Check the URL and try again.",
+      "invalidUrl": "Enter a valid HTTPS Bitrix24 incoming webhook URL.",
+      "remove": "Remove organization webhook",
+      "removing": "Removing…",
+      "removed": "Bitrix24 webhook removed",
+      "removeFailed": "Could not remove the Bitrix24 webhook."
+    }
   },
   "guestAgreed": {
     "title": "Agreed points",
