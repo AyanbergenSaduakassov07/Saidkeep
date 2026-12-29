@@ -46,10 +46,12 @@ from ..base import (
 
 logger = logging.getLogger(__name__)
 
-# Weight applied to a keyword hit before it is compared with a vector score.
-# BM25 is unbounded and cosine is [-1, 1], so the two are normalised into a
-# common range before the max is taken.
-KEYWORD_CEILING = 20.0
+# Half-saturation point for normalising FTS5 BM25 ranks into [0, 1) before
+# comparing them with cosine similarity. FTS5 returns negative BM25 values
+# where more negative means a stronger match, so ``magnitude / (magnitude +
+# KEYWORD_SCALE)`` maps weak noise near 0 and strong matches upward without
+# inverting the order.
+KEYWORD_SCALE = 1.0
 _RECORDS = table(
     "memory_records",
     *(
@@ -484,7 +486,11 @@ class SqliteMemoryIndex(MemoryIndex):
             logger.warning("FTS query failed for %r: %s", query, exc)
             return {}
         return {
-            key: max(0.0, min(1.0, 1.0 - (abs(rank) / KEYWORD_CEILING))) if rank is not None else 0.0
+            key: (
+                (magnitude := max(0.0, -rank)) / (magnitude + KEYWORD_SCALE)
+                if rank is not None
+                else 0.0
+            )
             for key, rank in rows
         }
 
