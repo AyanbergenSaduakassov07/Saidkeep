@@ -50,6 +50,7 @@ from backend.ai import reset_providers
 from backend.database import Meeting, MeetingSource, MeetingStatus, Organization, init_db
 from backend.meetings import ingestion, intelligence, segmentation
 from backend.meetings.curation import curate_meeting
+from backend.meetings.job_claims import meeting_claim
 
 
 async def run_pipeline(recording_path: Path, meeting_title: str = "Test Meeting") -> dict:
@@ -93,19 +94,21 @@ async def run_pipeline(recording_path: Path, meeting_title: str = "Test Meeting"
     finally:
         db.close()
 
-    # Run ingestion (transcription + diarization)
-    logger.info("Starting ingestion...")
-    await ingestion.process_meeting(meeting_id, run_segmentation=False)
+    # Claimed so a running API or worker cannot process the same meeting alongside this script.
+    async with meeting_claim(meeting_id):
+        # Run ingestion (transcription + diarization)
+        logger.info("Starting ingestion...")
+        await ingestion.process_meeting(meeting_id, run_segmentation=False)
 
-    # Run segmentation
-    logger.info("Starting segmentation...")
-    await segmentation.segment_meeting(meeting_id)
+        # Run segmentation
+        logger.info("Starting segmentation...")
+        await segmentation.segment_meeting(meeting_id)
 
-    # Run extraction
-    logger.info("Starting intelligence extraction...")
-    report = await intelligence.extract_meeting_intelligence(meeting_id, run_verification=True)
+        # Run extraction
+        logger.info("Starting intelligence extraction...")
+        report = await intelligence.extract_meeting_intelligence(meeting_id, run_verification=True)
 
-    logger.info(f"Extraction complete: {report.total} items, {report.rejected_citations} rejected citations")
+        logger.info(f"Extraction complete: {report.total} items, {report.rejected_citations} rejected citations")
 
     return {"meeting_id": meeting_id, "report": report}
 

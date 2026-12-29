@@ -229,7 +229,7 @@ def test_processing_concurrency_is_bounded(monkeypatch):
         await asyncio.sleep(0.01)
         live -= 1
 
-    monkeypatch.setattr(ingestion, "process_meeting", fake_process)
+    monkeypatch.setattr(ingestion, "run_meeting_job", fake_process)
 
     async def drive() -> None:
         for index in range(6):

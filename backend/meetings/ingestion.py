@@ -32,6 +32,7 @@ from ..transcription import TranscriptionProvider, get_transcription_provider
 from ..transcription.base import DiarizationResult, TranscriptionResult, merge_diarization
 from ..transcription.diarization import get_diarizer
 from ..transcription.postprocess import postprocess_text
+from . import job_claims
 
 logger = logging.getLogger(__name__)
 
@@ -59,9 +60,43 @@ def _slots() -> asyncio.Semaphore:
     return _processing_slots
 
 
-async def _process_when_a_slot_frees(meeting_id: str) -> None:
-    async with _slots():
+async def run_meeting_job(meeting_id: str) -> None:
+    """Do whatever the meeting's status says is left, so a repeated or resumed job is safe.
+
+    Holds the meeting's claim, so the status is read only after any other runner has finished.
+    """
+    async with job_claims.meeting_claim(meeting_id):
+        await _run_remaining(meeting_id)
+
+
+async def _run_remaining(meeting_id: str) -> None:
+    from ..database import new_session
+
+    with new_session() as db:
+        status = db.query(Meeting.status).filter(Meeting.id == meeting_id).scalar()
+
+    if status == MeetingStatus.ANALYZING.value:
+        # The transcript is saved; transcribing again would cost money and replace it.
+        await _try_segment(meeting_id)
+        await _try_extract(meeting_id)
+    elif status in (MeetingStatus.PROCESSING.value, None):  # None: process_meeting logs the missing row
         await process_meeting(meeting_id)
+    else:
+        logger.info("Nothing left to do for meeting %s (%s)", meeting_id, status)
+
+
+async def dispatch(meeting_id: str) -> None:
+    """Queue the job on Redis when configured, otherwise run it here when a slot frees."""
+    from . import jobs  # here so that ``python -m backend.meetings.jobs`` imports it only once
+
+    if jobs.redis_url():
+        try:
+            await jobs.enqueue(meeting_id)
+            return
+        except Exception:
+            logger.exception("Job queue unavailable; running meeting %s in the API process", meeting_id)
+    async with _slots():
+        await run_meeting_job(meeting_id)
 
 
 def store_imported_transcript(db: Session, meeting: Meeting, result: TranscriptionResult) -> None:
@@ -75,9 +110,9 @@ def schedule_processing(meeting_id: str) -> None:
     """Hand a meeting off to the background and return immediately.
 
     Called from the upload route, which must not block on transcription. The
-    meeting waits for a processing slot rather than starting instantly.
+    meeting waits for a processing slot or a queue worker.
     """
-    task = asyncio.create_task(_process_when_a_slot_frees(meeting_id))
+    task = asyncio.create_task(dispatch(meeting_id))
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
 
@@ -85,8 +120,8 @@ def schedule_processing(meeting_id: str) -> None:
 def resume_interrupted() -> int:
     """Re-queue meetings a restart left mid-pipeline; they would otherwise spin forever.
 
-    Background tasks live in memory, so nothing else will ever finish them. Transcription
-    reruns from the stored audio (the transcript write replaces old rows).
+    In-process tasks die with the process, so nothing else would finish them. A meeting still
+    ``processing`` is transcribed from the stored audio; an ``analyzing`` one keeps its transcript.
     """
     from ..database import new_session
 

@@ -404,10 +404,9 @@ def _close_rows(session_id, meeting_id, state, audio_ms, recording_path: Path, h
 
 
 async def _finalize(meeting_id: str) -> None:
-    from ..meetings.ingestion import _try_extract, _try_segment
+    from ..meetings.ingestion import dispatch
 
-    await _try_segment(meeting_id)
-    await _try_extract(meeting_id)
+    await dispatch(meeting_id)
 
 
 # -- registry ----------------------------------------------------------------

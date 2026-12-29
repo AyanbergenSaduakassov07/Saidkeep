@@ -107,5 +107,6 @@ Response shape:
 | `SAIDKEEP_UPLOAD_PER_MINUTE` | `5` | Fixed-window per-client IP rate limit for uploads. |
 | `SAIDKEEP_ASK_PER_MINUTE` | `20` | Fixed-window per-client IP rate limit for copilot `/ask` requests. |
 | `SAIDKEEP_MAX_CONCURRENT_PROCESSING` | `2` | Maximum parallel meeting-processing pipeline jobs. |
+| `SAIDKEEP_REDIS_URL` | _unset_ | Queue meeting jobs on Redis (arq) instead of running them in the API process. Needs `pip install -r backend/requirements-queue.txt` and a worker: `python -m backend.meetings.jobs --data-dir <same as the API>`. |
 
 Additional privacy and provider variables are documented in [providers.md](providers.md) and [privacy-model.md](privacy-model.md).
