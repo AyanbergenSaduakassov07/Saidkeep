@@ -8,12 +8,13 @@ from __future__ import annotations
 import base64
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import Meeting
-from ..meetings import approvals
+from ..meetings import approvals, signing_pdf
 from ..meetings.audit import AccessEvent
 from ..meetings.board import render_minutes, to_markdown
 from .scoping import actor_name, request_db as get_db, require_admin
@@ -161,4 +162,24 @@ async def signature_file(approval_id: str, request: Request, db: Session = Depen
         base64.b64decode(sig.cms),
         media_type="application/pkcs7-signature",
         headers={"Content-Disposition": f'attachment; filename="minutes-{approval_id[:8]}.cms"'},
+    )
+
+
+@router.get("/api/approvals/{approval_id}/signature.pdf")
+async def signature_pdf(
+    approval_id: str,
+    request: Request,
+    language: str = Query("en", pattern="^(en|ru|kk)$"),
+    db: Session = Depends(get_db),
+) -> Response:
+    row = _call(approvals.get, db, approval_id)
+    if row.org_id != db.info["actor"].org_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Approval {approval_id} not found")
+    sig = _call(approvals.signature_of, db, approval_id)
+    request.state.access_event = AccessEvent("export", "approval", approval_id)
+    pdf = await run_in_threadpool(signing_pdf.render_signed_pdf, row, sig, language=language)
+    return Response(
+        pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="minutes-{approval_id[:8]}-signed.pdf"'},
     )
