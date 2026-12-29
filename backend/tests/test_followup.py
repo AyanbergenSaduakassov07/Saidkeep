@@ -82,6 +82,9 @@ class FakeSMTP:
     def login(self, user, password):
         self.auth = (user, password)
 
+    def send(self, data):
+        pass
+
     def send_message(self, message):
         if FakeSMTP.fail:
             raise smtplib.SMTPException("relay down")

@@ -12,7 +12,9 @@ import logging
 import os
 import smtplib
 import ssl
+from collections.abc import Callable
 from datetime import UTC, datetime
+from email.headerregistry import Address
 from email.message import EmailMessage
 
 from sqlalchemy import select
@@ -81,26 +83,93 @@ def validate_smtp_config() -> None:
         raise ValueError("SAIDKEEP_SMTP_PORT must be between 1 and 65535.")
 
 
-def _deliver(to: str, text: str) -> None:
-    """Port 465 is implicit TLS; any other port must upgrade with STARTTLS (never plaintext)."""
-    message = EmailMessage()
-    message["From"] = os.environ["SAIDKEEP_SMTP_FROM"]
-    message["To"] = to
-    message["Subject"] = "Meeting follow-up"
-    message.set_content(text)
-    host, port = os.environ["SAIDKEEP_SMTP_HOST"], int(os.environ.get("SAIDKEEP_SMTP_PORT", "465"))
-    context = ssl.create_default_context()  # verifies the server certificate and hostname
-    client = (
-        smtplib.SMTP_SSL(host, port, timeout=10, context=context)
-        if port == 465
-        else smtplib.SMTP(host, port, timeout=10)
-    )
-    with client as smtp:
-        if port != 465:
-            smtp.starttls(context=context)
-        if username := os.environ.get("SAIDKEEP_SMTP_USER"):
-            smtp.login(username, os.environ["SAIDKEEP_SMTP_PASSWORD"])
-        smtp.send_message(message)
+def smtp_configured() -> bool:
+    return bool(os.environ.get("SAIDKEEP_SMTP_HOST") and os.environ.get("SAIDKEEP_SMTP_FROM"))
+
+
+class SMTPDeliveryError(RuntimeError):
+    """``permanent``: the relay refused this recipient for good. ``down``: the relay or its setup is failing."""
+
+    def __init__(self, *, ambiguous: bool, permanent: bool = False, down: bool = False) -> None:
+        super().__init__("SMTP delivery failed")
+        self.ambiguous = ambiguous
+        self.permanent = permanent
+        self.down = down
+
+
+def _refusal_codes(exc: Exception) -> list[int]:
+    """The relay's reply codes when it definitely refused this recipient or message, else empty."""
+    codes = []
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        codes = [code for code, _ in exc.recipients.values()]
+    elif isinstance(exc, smtplib.SMTPDataError):
+        codes = [exc.smtp_code]
+    return codes if all(400 <= code < 600 for code in codes) else []
+
+
+def send_smtp(to: str, subject: str, text: str, before_submit: Callable[[], None] | None = None) -> None:
+    """Port 465 is implicit TLS; any other port must upgrade with STARTTLS (never plaintext).
+
+    ``before_submit`` runs right before the message body leaves; until then nothing can have been delivered.
+    Its own exception aborts the send and is raised unwrapped: it says nothing about the relay.
+    """
+    try:
+        sender = os.environ["SAIDKEEP_SMTP_FROM"]
+        host, port = os.environ["SAIDKEEP_SMTP_HOST"], int(os.environ.get("SAIDKEEP_SMTP_PORT", "465"))
+    except (KeyError, ValueError) as exc:
+        raise SMTPDeliveryError(ambiguous=False, down=True) from exc
+    try:
+        message = EmailMessage()
+        message["From"] = sender
+        message["To"] = Address(addr_spec=to)
+        message["Subject"] = subject
+        message.set_content(text)
+    except Exception as exc:  # the header parser raises many types on a bad address
+        raise SMTPDeliveryError(ambiguous=False) from exc
+    connected = submitted = accepted = False
+    aborted: Exception | None = None
+    try:
+        context = ssl.create_default_context()  # verifies the server certificate and hostname
+        with (
+            smtplib.SMTP_SSL(host, port, timeout=10, context=context)
+            if port == 465
+            else smtplib.SMTP(host, port, timeout=10)
+        ) as smtp:
+            if port != 465:
+                smtp.starttls(context=context)
+            if username := os.environ.get("SAIDKEEP_SMTP_USER"):
+                smtp.login(username, os.environ["SAIDKEEP_SMTP_PASSWORD"])
+            connected = True
+            transmit = smtp.send
+
+            def send_tracked(data: str | bytes) -> None:
+                nonlocal submitted, aborted
+                if isinstance(data, bytes) and not submitted:  # smtplib sends commands as str, only the body as bytes
+                    try:
+                        if before_submit:
+                            before_submit()
+                    except Exception as exc:
+                        aborted = exc
+                        smtp.close()  # the relay is waiting for the body and would read a QUIT as part of it
+                        raise
+                    submitted = True
+                transmit(data)
+
+            smtp.send = send_tracked
+            smtp.send_message(message)
+            accepted = True
+    except Exception as exc:
+        if aborted is not None:
+            raise aborted from None
+        if not accepted:  # an error closing the connection cannot undo the relay's acceptance
+            codes = _refusal_codes(exc)
+            unsendable = connected and isinstance(exc, (ValueError, smtplib.SMTPNotSupportedError))
+            one_message = unsendable or (codes and 421 not in codes)  # 421: the relay itself is closing
+            raise SMTPDeliveryError(
+                ambiguous=submitted and not codes,
+                permanent=bool(codes) and min(codes) >= 500,
+                down=not one_message,
+            ) from exc
 
 
 def _facts(db: Session, org_id: str, meeting_id: str, entity_id: str, language: str) -> tuple[list[str], list[str]]:
@@ -178,7 +247,7 @@ def send(db: Session, approval_id: str, to: str) -> dict:
         raise FollowupError("The follow-up must be approved by a person before it is sent")
     prior = _sent_run(db, approval_id)
     if prior is None:
-        if not (os.environ.get("SAIDKEEP_SMTP_HOST") and os.environ.get("SAIDKEEP_SMTP_FROM")):
+        if not smtp_configured():
             raise FollowupUnavailableError("Email is not configured on this server")
         claim = agent_runs.record_run(
             db, row.org_id, AGENT, "sent", trigger_kind="approval", trigger_id=approval_id, approver_id=row.approver_id
@@ -192,7 +261,7 @@ def send(db: Session, approval_id: str, to: str) -> dict:
                 raise
         else:
             try:
-                _deliver(to, row.text)
+                send_smtp(to, "Meeting follow-up", row.text)
             except Exception as exc:  # any failure must release the claim, or later calls report a false 'sent'
                 logger.warning("Follow-up %s not delivered: %s", approval_id, exc)
                 # shortcut: the one delete in append-only agent_runs (a claim with no delivery), so a retry can
