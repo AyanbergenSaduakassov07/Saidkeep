@@ -10,6 +10,7 @@
 #   OLLAMA_IMAGE                      (default: ollama/ollama:0.6.8)
 #   OPENAI_COMPATIBLE_MODEL           (default: qwen2.5:7b)
 #   OPENAI_COMPATIBLE_EMBEDDING_MODEL (default: bge-m3)
+#   INSTALL_LOCAL_DIARIZATION         (default: 0; set to 1 to install CPU PyTorch and pyannote.audio)
 #
 # shortcut: local ASR dependencies are installed in the image, but speech model
 # weights must be transferred separately; automate that when the bundle supports
@@ -25,6 +26,7 @@ SAIDKEEP_IMAGE="${SAIDKEEP_IMAGE:-saidkeep:onprem}"
 OLLAMA_IMAGE="${OLLAMA_IMAGE:-ollama/ollama:0.6.8}"
 LLM_MODEL="${OPENAI_COMPATIBLE_MODEL:-qwen2.5:7b}"
 EMBED_MODEL="${OPENAI_COMPATIBLE_EMBEDDING_MODEL:-bge-m3}"
+INSTALL_LOCAL_DIARIZATION="${INSTALL_LOCAL_DIARIZATION:-0}"
 
 ROOT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 IMAGES_DIR="$OUT_DIR/images"
@@ -33,7 +35,11 @@ MODELS_DIR="$OUT_DIR/ollama-models"
 mkdir -p "$IMAGES_DIR" "$MODELS_DIR"
 
 echo "Building app image: $SAIDKEEP_IMAGE"
-docker build --build-arg INSTALL_LOCAL_ASR=1 -t "$SAIDKEEP_IMAGE" "$ROOT_DIR"
+docker build \
+  --build-arg INSTALL_LOCAL_ASR=1 \
+  --build-arg INSTALL_LOCAL_DIARIZATION="$INSTALL_LOCAL_DIARIZATION" \
+  -t "$SAIDKEEP_IMAGE" \
+  "$ROOT_DIR"
 
 echo "Pulling Ollama image: $OLLAMA_IMAGE"
 docker pull "$OLLAMA_IMAGE"

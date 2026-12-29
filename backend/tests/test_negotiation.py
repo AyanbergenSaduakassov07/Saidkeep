@@ -104,3 +104,23 @@ def test_red_lines_saved_with_the_session_and_hidden_from_guests(env, db):
     db.commit()
     assert retention.purge_expired(db, commit=True).meetings == 1
     assert db.query(NegotiationItem).filter_by(meeting_id=session["meeting_id"]).count() == 0
+
+
+@pytest.mark.parametrize("role", ["board", "auditor"])
+def test_read_only_roles_cannot_read_negotiation_ledger(env, db, monkeypatch, role):
+    from backend.database.models import User
+    from backend.meetings.accounts import issue_credential
+
+    monkeypatch.delenv(API_KEY_ENV, raising=False)
+    monkeypatch.setenv("SAIDKEEP_TEAMS", "1")
+    client, meeting, org = env
+    svc.add_item(db, org.id, meeting.id, "red_line", "Confidential floor price", None)
+    user = User(org_id=org.id, email=f"{role}@example.com", full_name=role.title(), role=role)
+    db.add(user)
+    db.commit()
+    _, token = issue_credential(db, org.id, user.id, "api")
+    db.commit()
+
+    response = client.get(_url(meeting.id), headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 403
+    assert "Confidential floor price" not in response.text

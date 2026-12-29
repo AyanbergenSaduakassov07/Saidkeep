@@ -331,7 +331,8 @@
     "activityLabel": "Meetings per day, last 7 days: {{days}}",
     "viewAll": "View all ({{count}})",
     "showFewer": "Show fewer",
-    "openRisks": "{{count}} open"
+    "openRisks": "{{count}} open",
+    "originalTitle": "Original: {{title}}"
   },
   "quality": {
     "title": "Evidence verification",
@@ -960,6 +961,7 @@
     "reopenDone": "Meeting reopened."
   },
   "negotiation": {
+    "title": "Negotiation ledger",
     "mode": "Negotiation mode: two language lanes and a concessions ledger",
     "redLines": "Red lines",
     "redLinesHint": "One per line, up to {{max}} lines of {{length}} characters. Guests never see them.",
