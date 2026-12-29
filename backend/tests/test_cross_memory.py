@@ -62,12 +62,13 @@ def _add_commitment(
     *,
     committer_id: str | None = None,
     speaker_label: str | None = None,
+    speaker_confirmed: bool = False,
     status: str = "pending",
     start_ms: int = 12000,
 ) -> Commitment:
     speaker = None
     if speaker_label:
-        speaker = Speaker(meeting_id=meeting.id, display_label=speaker_label)
+        speaker = Speaker(meeting_id=meeting.id, display_label=speaker_label, is_confirmed=speaker_confirmed)
         db.add(speaker)
         db.flush()
 
@@ -303,3 +304,104 @@ def test_retrieval_and_org_isolation_via_api(db, monkeypatch):
         # Outsider from another org gets 404 for Alpha's meeting.
         r_out = client.get(f"/api/meetings/{current.id}/memory", headers=headers[outsider.id])
         assert r_out.status_code == 404
+
+
+def test_does_not_name_match_placeholder_speaker_labels(db):
+    org = Organization(name="Acme", slug="acme-placeholders")
+    db.add(org)
+    db.flush()
+
+    now = datetime(2026, 12, 30, 10, 0, tzinfo=UTC)
+    earlier = _make_meeting(db, org, "Meeting A", now - timedelta(days=7))
+    current = _make_meeting(db, org, "Meeting B", now)
+
+    for label in ("Speaker 1", "SPEAKER_00", "Спикер 2"):
+        _add_commitment(
+            db,
+            org,
+            earlier,
+            "Deliver the quarterly migration plan to leadership",
+            speaker_label=label,
+            speaker_confirmed=False,
+        )
+        curr = _add_commitment(
+            db,
+            org,
+            current,
+            "Deliver the quarterly migration plan next week",
+            speaker_label=label,
+            speaker_confirmed=False,
+        )
+
+    # A confirmed placeholder label on both sides is allowed to match.
+    prior_confirmed = _add_commitment(
+        db,
+        org,
+        earlier,
+        "Send signed vendor contract to legal team",
+        speaker_label="Speaker 3",
+        speaker_confirmed=True,
+    )
+    curr_confirmed = _add_commitment(
+        db,
+        org,
+        current,
+        "Send signed vendor contract to legal",
+        speaker_label="Speaker 3",
+        speaker_confirmed=True,
+    )
+    db.commit()
+
+    matches = cross_memory.find_prior_commitments_sync(db, org.id, current.id)
+    assert curr.id not in matches
+    assert set(matches.keys()) == {curr_confirmed.id}
+    assert [m.prior_id for m in matches[curr_confirmed.id]] == [prior_confirmed.id]
+
+
+def test_unrelated_commitments_do_not_match_via_retrieval(db, monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("SAIDKEEP_TEAMS", "1")
+    org = Organization(name="Gamma", slug="gamma-mem")
+    db.add(org)
+    db.flush()
+    alice = User(org_id=org.id, email="alice@gamma.kz", full_name="Alice", role="admin")
+    db.add(alice)
+    db.flush()
+
+    now = datetime(2026, 12, 30, 10, 0, tzinfo=UTC)
+    earlier = _make_meeting(db, org, "Earlier", now - timedelta(days=10), created_by_id=alice.id)
+    current = _make_meeting(db, org, "Current", now, created_by_id=alice.id)
+
+    _add_commitment(
+        db,
+        org,
+        earlier,
+        "I will update the canteen menu spreadsheet for the team",
+        committer_id=alice.id,
+    )
+    _add_commitment(
+        db,
+        org,
+        current,
+        "I will send the quarterly roadmap presentation for the executives",
+        committer_id=alice.id,
+    )
+    db.commit()
+
+    class _FakeEmbedder:
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            return [[1.0, 0.0, 0.0] for _ in texts]
+
+    fake = _FakeEmbedder()
+    for m in (earlier, current):
+        asyncio.run(index_meeting(m.id, embedder=fake, db=db))
+
+    headers = {"Authorization": f"Bearer {issue_credential(db, alice.org_id, alice.id, 'api')[1]}"}
+    db.commit()
+
+    app = create_app()
+    with TestClient(app) as client:
+        resp = client.get(f"/api/meetings/{current.id}/memory", headers=headers)
+        assert resp.status_code == 200
+        assert resp.json()["items"] == []

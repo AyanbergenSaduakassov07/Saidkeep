@@ -1,10 +1,9 @@
 """Cross-meeting memory: earlier commitments by the same person.
 
-Reuses the existing ledger (``backend.meetings.ledger``) and corpus retrieval
-(``backend.memory.retrieval.search_corpus``). Never creates a new store or
-calls an LLM. When invoked through ``scoped_session`` (``request_db``), every
-ORM query and ``search_corpus`` call is automatically org-scoped and filtered
-by meeting visibility; results are additionally whitelisted against the set of
+Reuses the existing ledger (``backend.meetings.ledger``). Never calls an LLM or
+weak keyword retrieval. When invoked through ``scoped_session``
+(``request_db``), every ORM query is automatically org-scoped and filtered by
+meeting visibility; results are additionally whitelisted against the set of
 earlier visible meetings in the same org.
 """
 
@@ -19,16 +18,19 @@ from typing import Literal
 from sqlalchemy.orm import Session, selectinload
 
 from ..database import Commitment, Meeting, User
-from ..memory import search_corpus
 from . import ledger
 from .speakers import owner_display_name
 
 logger = logging.getLogger(__name__)
 
 MAX_PER_COMMITMENT = 3
-MIN_RETRIEVAL_SCORE = 0.35
 MIN_OVERLAP_SCORE = 0.4
 MIN_SHARED_TOKENS = 2
+
+_PLACEHOLDER_LABEL_RE = re.compile(
+    r"^(speaker|спикер|участник|гость|person|unknown|voice|mic|channel)[\s_-]*\d*$",
+    re.IGNORECASE,
+)
 
 _WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 _STOPWORDS = frozenset(
@@ -136,10 +138,21 @@ def _same_person(
     return False
 
 
+def _is_placeholder_label(label: str | None) -> bool:
+    if not label or not label.strip():
+        return True
+    return bool(_PLACEHOLDER_LABEL_RE.match(label.strip()))
+
+
 def _speaker_names_for_commitments(
     db: Session, org_id: str, record_ids: list[str]
-) -> dict[str, tuple[str | None, str | None]]:
-    """Map commitment id -> (committer_id, display_name using Evidence.owner_speaker fallback)."""
+) -> dict[str, tuple[str | None, str | None, str | None]]:
+    """Map commitment id -> (committer_id, display_name, matchable_name).
+
+    ``matchable_name`` is suppressed for unconfirmed placeholder labels like
+    ``Speaker 1`` or ``SPEAKER_00`` so different people are never merged by
+    a diarizer's generic label.
+    """
     if not record_ids:
         return {}
     users = {u.id: u for u in db.query(User).filter(User.org_id == org_id).all()}
@@ -149,10 +162,14 @@ def _speaker_names_for_commitments(
         .filter(Commitment.org_id == org_id, Commitment.id.in_(record_ids))
         .all()
     )
-    out: dict[str, tuple[str | None, str | None]] = {}
+    out: dict[str, tuple[str | None, str | None, str | None]] = {}
     for row in rows:
         owner = users.get(row.committer_id) if row.committer_id else None
-        out[row.id] = (row.committer_id, owner_display_name(row.evidence, owner))
+        display = owner_display_name(row.evidence, owner)
+        speaker = row.evidence.owner_speaker if row.evidence is not None else None
+        is_confirmed = bool(speaker.is_confirmed) if speaker is not None else owner is not None
+        matchable = display if (display and (is_confirmed or not _is_placeholder_label(display))) else None
+        out[row.id] = (row.committer_id, display, matchable)
     return out
 
 
@@ -193,16 +210,15 @@ def _load_context(
 def _build_matches(
     current: ledger.RecordView,
     current_when: datetime,
-    current_owner: tuple[str | None, str | None],
+    current_owner: tuple[str | None, str | None, str | None],
     earlier_meetings: dict[str, Meeting],
     prior_by_id: dict[str, ledger.RecordView],
-    owners: dict[str, tuple[str | None, str | None]],
-    retrieval_scores: dict[str, float],
+    owners: dict[str, tuple[str | None, str | None, str | None]],
     *,
     max_per_item: int,
 ) -> list[PriorCommitmentMatch]:
-    current_owner_id, current_owner_name = current_owner
-    if not current_owner_id and not current_owner_name:
+    current_owner_id, _current_display, current_match_name = current_owner
+    if not current_owner_id and not current_match_name:
         return []
 
     current_tokens = _content_tokens(current.text)
@@ -211,20 +227,14 @@ def _build_matches(
     for prior_id, prior in prior_by_id.items():
         if prior.meeting_id not in earlier_meetings:
             continue
-        prior_owner_id, prior_owner_name = owners.get(prior_id, (prior.owner_id, prior.owner_name))
-        if not _same_person(current_owner_id, current_owner_name, prior_owner_id, prior_owner_name):
+        prior_owner_id, prior_display, prior_match_name = owners.get(
+            prior_id, (prior.owner_id, prior.owner_name, None)
+        )
+        if not _same_person(current_owner_id, current_match_name, prior_owner_id, prior_match_name):
             continue
 
-        ret_score = retrieval_scores.get(prior_id)
         overlap = _overlap_score(current_tokens, _content_tokens(prior.text))
-
-        if ret_score is not None and ret_score >= MIN_RETRIEVAL_SCORE:
-            score = max(ret_score, overlap)
-            source: Literal["retrieval", "ledger"] = "retrieval"
-        elif overlap >= MIN_OVERLAP_SCORE:
-            score = overlap
-            source = "ledger"
-        else:
+        if overlap < MIN_OVERLAP_SCORE:
             continue
 
         prior_meeting = earlier_meetings[prior.meeting_id]
@@ -243,11 +253,11 @@ def _build_matches(
                 prior_meeting_date=prior_when.isoformat() if prior_when else None,
                 days_ago=days_ago,
                 owner_id=prior_owner_id,
-                owner_name=prior_owner_name or prior.owner_name,
+                owner_name=prior_display or prior.owner_name,
                 evidence_id=prior.evidence_id,
                 start_ms=prior.start_ms,
-                score=round(score, 4),
-                source=source,
+                score=round(overlap, 4),
+                source="ledger",
             )
         )
 
@@ -262,7 +272,7 @@ def find_prior_commitments_sync(
     *,
     max_per_item: int = MAX_PER_COMMITMENT,
 ) -> dict[str, list[PriorCommitmentMatch]]:
-    """Synchronous ledger-based lookup (no event loop / no index required)."""
+    """Rank earlier visible commitments by the same person using token overlap."""
     meeting, current_when, current_items, earlier_meetings, prior_by_id, owners = _load_context(
         db, org_id, meeting_id
     )
@@ -274,11 +284,10 @@ def find_prior_commitments_sync(
         matches = _build_matches(
             current,
             current_when,
-            owners.get(current.id, (current.owner_id, current.owner_name)),
+            owners.get(current.id, (current.owner_id, current.owner_name, None)),
             earlier_meetings,
             prior_by_id,
             owners,
-            {},
             max_per_item=max_per_item,
         )
         if matches:
@@ -293,47 +302,5 @@ async def find_prior_commitments(
     *,
     max_per_item: int = MAX_PER_COMMITMENT,
 ) -> dict[str, list[PriorCommitmentMatch]]:
-    """Find earlier visible commitments by the same person using retrieval + ledger."""
-    meeting, current_when, current_items, earlier_meetings, prior_by_id, owners = _load_context(
-        db, org_id, meeting_id
-    )
-    if meeting is None or current_when is None or not prior_by_id:
-        return {}
-
-    results: dict[str, list[PriorCommitmentMatch]] = {}
-    for current in current_items:
-        current_owner = owners.get(current.id, (current.owner_id, current.owner_name))
-        if not current_owner[0] and not current_owner[1]:
-            continue
-
-        retrieval_scores: dict[str, float] = {}
-        try:
-            hits = await search_corpus(
-                current.text,
-                org_id=org_id,
-                record_types=("commitment",),
-                limit=12,
-                min_score=MIN_RETRIEVAL_SCORE,
-                mode="keyword",
-                db=db,
-            )
-            for hit in hits:
-                # Whitelist against earlier visible meetings in this org.
-                if hit.meeting_id in earlier_meetings and hit.record_id in prior_by_id:
-                    retrieval_scores[hit.record_id] = max(retrieval_scores.get(hit.record_id, 0.0), hit.score)
-        except Exception as exc:
-            logger.warning("Cross-meeting retrieval unavailable for %s: %s", current.id, exc)
-
-        matches = _build_matches(
-            current,
-            current_when,
-            current_owner,
-            earlier_meetings,
-            prior_by_id,
-            owners,
-            retrieval_scores,
-            max_per_item=max_per_item,
-        )
-        if matches:
-            results[current.id] = matches
-    return results
+    """Async wrapper over ``find_prior_commitments_sync``."""
+    return find_prior_commitments_sync(db, org_id, meeting_id, max_per_item=max_per_item)

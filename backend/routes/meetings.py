@@ -41,7 +41,7 @@ from ..meetings import approvals, consent
 from ..meetings.board import ensure_board_template, is_board_meeting, polish_minutes, render_minutes, to_markdown
 from ..meetings.catalog import MeetingSort, browse_meetings, meeting_gist
 from ..meetings.copilot import CopilotAnswer, CopilotError, answer_question, stream_answer
-from ..meetings.cross_memory import find_prior_commitments
+from ..meetings.cross_memory import find_prior_commitments_sync
 from ..meetings.ingestion import schedule_processing
 from ..meetings.prepare import assemble_brief, write_brief
 from ..meetings.scope import rename_meeting, require_record, resolve_org, update_visibility
@@ -510,12 +510,12 @@ class MeetingMemoryOut(BaseModel):
 
 
 @router.get("/{meeting_id}/memory", response_model=MeetingMemoryOut)
-async def get_meeting_memory(meeting_id: str, db: Session = Depends(get_db)) -> MeetingMemoryOut:
+def get_meeting_memory(meeting_id: str, db: Session = Depends(get_db)) -> MeetingMemoryOut:
     """Earlier commitments by the same person from earlier visible meetings in this org."""
     meeting = db.query(Meeting).filter(Meeting.id == meeting_id).first()
     if meeting is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Meeting {meeting_id} not found")
-    grouped = await find_prior_commitments(db, db.info["actor"].org_id, meeting_id)
+    grouped = find_prior_commitments_sync(db, db.info["actor"].org_id, meeting_id)
     items = [PriorCommitmentOut(**vars(match)) for matches in grouped.values() for match in matches]
     return MeetingMemoryOut(meeting_id=meeting_id, items=items)
 
