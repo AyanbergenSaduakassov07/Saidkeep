@@ -256,6 +256,8 @@ AI_PROVIDER=openai_compatible
 OPENAI_COMPATIBLE_BASE_URL=http://localhost:11434/v1   # Ollama, vLLM, LM Studio…
 ```
 
+There is also a single-host Docker Compose profile (`onprem`: Saidkeep + Ollama) with an air-gap bundle script; see [Running](docs/live-interpretation/RUNNING.md#on-prem--air-gapped-docker). **Limit:** this profile has no speech recognition yet (the image does not install `backend/requirements-local.txt`), so audio upload and live captions fail. Text features work.
+
 Every outbound call is checked against `SAIDKEEP_ALLOWED_INFERENCE_HOSTS` and logged on the Privacy page, so you can confirm nothing left the machine.
 
 </details>
