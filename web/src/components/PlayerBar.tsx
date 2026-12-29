@@ -23,9 +23,12 @@ interface PlayerBarProps {
 export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: PlayerBarProps) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const waveRef = useRef<WaveSurfer | null>(null);
   const regionsRef = useRef<ReturnType<typeof RegionsPlugin.create> | null>(null);
-  const [ready, setReady] = useState(false);
+  const appliedSeekTokenRef = useRef(-1);
+  const [canPlay, setCanPlay] = useState(false);
+  const [waveReady, setWaveReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
   const {
@@ -41,7 +44,53 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
 
   // Build the instance once per audio source.
   useEffect(() => {
-    if (!containerRef.current) return;
+    const container = containerRef.current;
+    if (!container) return;
+
+    // Tearing down an instance aborts its in-flight fetch and decode, which
+    // wavesurfer reports as an error. Under StrictMode that happens on every
+    // mount, so an unguarded handler shows "audio unavailable" over a waveform
+    // that loaded perfectly well. Only errors from the live instance count.
+    let disposed = false;
+
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    audioRef.current = audio;
+    appliedSeekTokenRef.current = -1;
+
+    const syncDuration = () => {
+      if (disposed) return;
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setDuration(Math.round(audio.duration * 1000));
+        setCanPlay(true);
+      }
+    };
+    const onCanPlay = () => {
+      if (disposed) return;
+      setCanPlay(true);
+      setFailed(false);
+      syncDuration();
+    };
+    const onTimeUpdate = () => {
+      if (!disposed) setPosition(Math.round(audio.currentTime * 1000));
+    };
+    const onPlay = () => {
+      if (!disposed) setPlaying(true);
+    };
+    const onPause = () => {
+      if (!disposed) setPlaying(false);
+    };
+    const onEnded = () => {
+      if (!disposed) setPlaying(false);
+    };
+
+    audio.addEventListener('loadedmetadata', syncDuration);
+    audio.addEventListener('durationchange', syncDuration);
+    audio.addEventListener('canplay', onCanPlay);
+    audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('ended', onEnded);
 
     const regions = RegionsPlugin.create();
     const style = getComputedStyle(document.documentElement);
@@ -51,7 +100,8 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
         : fallback;
 
     const wave = WaveSurfer.create({
-      container: containerRef.current,
+      container,
+      media: audio,
       height: 40,
       waveColor: read('--sage', '#a9bfb0'),
       progressColor: read('--link', '#39765f'),
@@ -67,27 +117,29 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
     waveRef.current = wave;
     regionsRef.current = regions;
 
-    // Tearing down an instance aborts its in-flight fetch and decode, which
-    // wavesurfer reports as an error. Under StrictMode that happens on every
-    // mount, so an unguarded handler shows "audio unavailable" over a waveform
-    // that loaded perfectly well. Only errors from the live instance count.
-    let disposed = false;
-
     wave.on('ready', () => {
       if (disposed) return;
-      setReady(true);
+      setWaveReady(true);
+      setCanPlay(true);
       setFailed(false);
-      setDuration(Math.round(wave.getDuration() * 1000));
+      const duration = wave.getDuration();
+      if (Number.isFinite(duration) && duration > 0) {
+        setDuration(Math.round(duration * 1000));
+        if (audio.currentTime > 0) {
+          wave
+            .getRenderer()
+            .renderProgress(Math.min(1, audio.currentTime / duration), !audio.paused);
+        }
+      }
     });
     wave.on('error', () => {
       if (!disposed) setFailed(true);
     });
-    wave.on('timeupdate', (seconds: number) => setPosition(Math.round(seconds * 1000)));
-    wave.on('play', () => setPlaying(true));
-    wave.on('pause', () => setPlaying(false));
-    wave.on('finish', () => setPlaying(false));
 
-    wave.load(audioUrl).catch(() => {
+    // Set src after WaveSurfer.create so its constructor does not schedule a
+    // microtask load(), then pass the resolved audio.src so prevSrc matches.
+    audio.src = audioUrl;
+    wave.load(audio.src).catch(() => {
       if (!disposed) setFailed(true);
     });
 
@@ -96,7 +148,21 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
       wave.destroy();
       waveRef.current = null;
       regionsRef.current = null;
-      setReady(false);
+      audio.removeEventListener('loadedmetadata', syncDuration);
+      audio.removeEventListener('durationchange', syncDuration);
+      audio.removeEventListener('canplay', onCanPlay);
+      audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('ended', onEnded);
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+      audioRef.current = null;
+      appliedSeekTokenRef.current = -1;
+      setCanPlay(false);
+      setWaveReady(false);
+      setFailed(false);
       setPlaying(false);
     };
   }, [audioUrl, setDuration, setPosition, setPlaying]);
@@ -104,7 +170,7 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
   // Mark every citation on the waveform once the media has decoded.
   useEffect(() => {
     const regions = regionsRef.current;
-    if (!ready || !regions) return;
+    if (!waveReady || !regions) return;
     regions.clearRegions();
     const style = getComputedStyle(document.documentElement);
     // Evidence markers use brand Evergreen: a citation is a source, not a verdict.
@@ -119,20 +185,41 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
         resize: false,
       });
     }
-  }, [ready, citations]);
+  }, [waveReady, citations]);
 
-  // Respond to seek requests from anywhere on the page. seekToken is the
-  // trigger rather than a value this effect reads: it is what makes a repeat
-  // seek to the same millisecond fire again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: seekToken is a deliberate trigger, not a read dependency.
+  // Respond to seek requests from anywhere on the page, applying each seekToken at most once.
   useEffect(() => {
+    if ((!canPlay && !waveReady) || seekMs === null || seekToken === appliedSeekTokenRef.current) {
+      return;
+    }
+    const targetSec = Math.max(0, seekMs / 1000);
     const wave = waveRef.current;
-    if (!ready || !wave || seekMs === null) return;
-    const total = wave.getDuration();
-    if (total > 0) wave.seekTo(Math.min(1, Math.max(0, seekMs / 1000 / total)));
+    const audio = audioRef.current;
+    if (waveReady && wave) {
+      const total = wave.getDuration();
+      if (total > 0) wave.seekTo(Math.min(1, targetSec / total));
+    } else if (audio) {
+      const total = audio.duration;
+      audio.currentTime =
+        Number.isFinite(total) && total > 0 ? Math.min(total, targetSec) : targetSec;
+    }
+    appliedSeekTokenRef.current = seekToken;
     setPosition(seekMs);
-  }, [seekToken, seekMs, ready, setPosition]);
+  }, [seekToken, seekMs, canPlay, waveReady, setPosition]);
 
+  const handleToggle = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) {
+      audio.play().catch(() => {
+        if (audioRef.current === audio) setPlaying(false);
+      });
+    } else {
+      audio.pause();
+    }
+  };
+
+  const ready = canPlay || waveReady;
   const total = durationMs || fallbackDurationMs;
 
   return (
@@ -150,7 +237,7 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
           data-testid="player-toggle"
           disabled={!ready}
           aria-label={isPlaying ? t('player.pause') : t('player.play')}
-          onClick={() => waveRef.current?.playPause()}
+          onClick={handleToggle}
           className="flex size-11 shrink-0 items-center justify-center rounded-full bg-link text-primary-foreground shadow-sm transition-[opacity,transform] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] hover:opacity-90 active:scale-95 motion-reduce:transition-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
           {isPlaying ? (
@@ -162,8 +249,10 @@ export function PlayerBar({ audioUrl, citations, fallbackDurationMs = 0 }: Playe
 
         <div className="min-w-0 flex-1">
           <div ref={containerRef} aria-hidden="true" />
-          {failed && <p className="text-xs text-destructive">{t('player.unavailable')}</p>}
-          {!ready && !failed && (
+          {failed && !canPlay && (
+            <p className="text-xs text-destructive">{t('player.unavailable')}</p>
+          )}
+          {!waveReady && !failed && (
             <p className="text-xs text-muted-foreground">{t('player.loading')}</p>
           )}
         </div>
