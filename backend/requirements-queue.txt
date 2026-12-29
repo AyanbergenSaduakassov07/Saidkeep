@@ -1,0 +1,2 @@
+# Optional: run meeting jobs on a Redis-backed worker (SAIDKEEP_REDIS_URL).
+arq>=0.26,<1
