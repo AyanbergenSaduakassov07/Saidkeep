@@ -935,5 +935,19 @@
     "reopenConfirm": "Reopen this meeting? Its decisions, title and speakers become editable again.",
     "badge": "Closed",
     "reopenDone": "Meeting reopened."
+  },
+  "negotiation": {
+    "mode": "Negotiation mode: two language lanes and a concessions ledger",
+    "redLines": "Red lines",
+    "redLinesHint": "One per line, up to {{max}} lines of {{length}} characters. Guests never see them.",
+    "staffOnly": "Staff only. Guests do not see this panel; do not share your screen with it open.",
+    "noRedLines": "No red lines were set.",
+    "weGave": "We gave",
+    "theyGave": "They gave",
+    "add": "Add",
+    "remove": "Remove: {{text}}",
+    "failed": "Could not save or load the negotiation ledger.",
+    "firstLanguage": "First lane language",
+    "secondLanguage": "Second lane language"
   }
 }

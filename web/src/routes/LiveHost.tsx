@@ -3,50 +3,72 @@ import { Copy, Mic, MonitorUp, Presentation, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
+import { NegotiationPanel } from '@/components/NegotiationPanel';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { useToast } from '@/components/ui/use-toast';
-import { liveApi, type StartedSession, startCapture, useLiveCaptions, viewerUrl } from '@/lib/live';
+import {
+  type LiveLanguage,
+  liveApi,
+  type StartedSession,
+  startCapture,
+  useLiveCaptions,
+  viewerUrl,
+} from '@/lib/live';
 import { CaptionList, LanguagePicker, ORIGINAL, useLiveLanguages } from './LiveCaptions';
 import { QrCode } from './LiveQr';
 import { StatusBadge } from './LiveViewer';
 
 type Source = 'mic' | 'tab';
+type HostSession = StartedSession & { source?: Source; negotiation?: boolean };
+
+const MAX_RED_LINES = 20; // backend StartIn limits
+const MAX_RED_LINE = 1000;
 
 export function LiveHost() {
-  const [session, setSession] = useState<StartedSession | null>(null);
-  const [ended, setEnded] = useState<string | null>(null);
-  if (ended) return <Ended meetingId={ended} onAgain={() => setEnded(null)} />;
+  const [session, setSession] = useState<HostSession | null>(null);
+  const [ended, setEnded] = useState<{ meetingId: string; negotiation: boolean } | null>(null);
+  if (ended) return <Ended {...ended} onAgain={() => setEnded(null)} />;
   if (!session) return <StartForm onStarted={setSession} />;
   return (
     <Running
       session={session}
       onEnded={(meetingId) => {
+        setEnded({ meetingId, negotiation: session.negotiation ?? false });
         setSession(null);
-        setEnded(meetingId);
       }}
     />
   );
 }
 
-function StartForm({ onStarted }: { onStarted: (s: StartedSession) => void }) {
+function StartForm({ onStarted }: { onStarted: (s: HostSession) => void }) {
   const { t } = useTranslation();
   const languages = useLiveLanguages().data ?? [];
   const [title, setTitle] = useState('');
   const [source, setSource] = useState<Source>('mic');
   const [lang, setLang] = useState(ORIGINAL);
   const [consent, setConsent] = useState(false);
+  const [negotiation, setNegotiation] = useState(false);
+  const [redLines, setRedLines] = useState('');
+  const lines = redLines
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const tooMany =
+    negotiation && (lines.length > MAX_RED_LINES || lines.some((l) => l.length > MAX_RED_LINE));
   const start = useMutation({
     mutationFn: async () => {
       const s = await liveApi.start({
         title: title.trim(),
         consent_confirmed: consent,
         source_language: lang === ORIGINAL ? undefined : lang,
+        red_lines: negotiation ? lines : undefined,
       });
-      return { ...s, source };
+      return { ...s, source, negotiation };
     },
     onSuccess: onStarted,
   });
@@ -100,6 +122,30 @@ function StartForm({ onStarted }: { onStarted: (s: StartedSession) => void }) {
           </div>
         </fieldset>
         <div className="flex items-start gap-3">
+          <Checkbox id="live-negotiation" checked={negotiation} onCheckedChange={setNegotiation} />
+          <Label htmlFor="live-negotiation" className="leading-snug">
+            {t('negotiation.mode')}
+          </Label>
+        </div>
+        {negotiation && (
+          <div className="space-y-1.5">
+            <Label htmlFor="live-red-lines">{t('negotiation.redLines')}</Label>
+            <Textarea
+              id="live-red-lines"
+              value={redLines}
+              onChange={(e) => setRedLines(e.target.value)}
+              aria-describedby="live-red-lines-hint"
+              aria-invalid={tooMany}
+            />
+            <p
+              id="live-red-lines-hint"
+              className={`text-xs ${tooMany ? 'text-destructive' : 'text-muted-foreground'}`}
+            >
+              {t('negotiation.redLinesHint', { max: MAX_RED_LINES, length: MAX_RED_LINE })}
+            </p>
+          </div>
+        )}
+        <div className="flex items-start gap-3">
           <Checkbox id="live-consent" checked={consent} onCheckedChange={setConsent} />
           <Label htmlFor="live-consent" className="leading-snug">
             {t('live.consent')}
@@ -111,7 +157,7 @@ function StartForm({ onStarted }: { onStarted: (s: StartedSession) => void }) {
           </p>
         )}
         <Button
-          disabled={!title.trim() || !consent || start.isPending}
+          disabled={!title.trim() || !consent || tooMany || start.isPending}
           onClick={() => start.mutate()}
         >
           {start.isPending ? t('common.loading') : t('live.start')}
@@ -125,19 +171,24 @@ function Running({
   session,
   onEnded,
 }: {
-  session: StartedSession & { source?: Source };
+  session: HostSession;
   onEnded: (id: string) => void;
 }) {
   const { t } = useTranslation();
   const { toast } = useToast();
   const languages = useLiveLanguages().data ?? [];
-  const [lang, setLang] = useState(ORIGINAL);
+  const [lang, setLang] = useState(session.negotiation ? 'ru' : ORIGINAL);
+  const [otherLang, setOtherLang] = useState('en'); // second lane, negotiation only
   const [token, setToken] = useState(session.viewer_token);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
   const target = lang === ORIGINAL ? null : lang;
   const live = useLiveCaptions(session.session_id, null, target);
   const link = viewerUrl(session.session_id, token);
+  // The server counts each translated stream as a viewer, both of the host's lanes included.
+  const ownLanes = session.negotiation
+    ? [lang, otherLang].filter((l) => l !== ORIGINAL).length
+    : 0;
 
   useEffect(() => {
     let stopped = false;
@@ -181,7 +232,9 @@ function Running({
             {live.title}
           </h1>
           <StatusBadge state={live.state} />
-          <LanguagePicker id="host-lang" value={lang} onChange={setLang} languages={languages} />
+          {!session.negotiation && (
+            <LanguagePicker id="host-lang" value={lang} onChange={setLang} languages={languages} />
+          )}
         </div>
         {captureError && (
           <p role="alert" className="mb-4 text-sm text-destructive">
@@ -190,16 +243,40 @@ function Running({
               : t('live.captureFailed', { error: captureError })}
           </p>
         )}
-        <Card className="max-h-[70dvh] overflow-y-auto p-4 sm:p-6">
-          <CaptionList
-            captions={live.captions}
-            partial={live.partial}
-            lang={target}
-            languages={languages}
-          />
-        </Card>
+        <div className={session.negotiation ? 'grid gap-4 md:grid-cols-2' : undefined}>
+          <Card className="max-h-[70dvh] space-y-3 overflow-y-auto p-4 sm:p-6">
+            {session.negotiation && (
+              <>
+                <Label htmlFor="host-lang" className="sr-only">
+                  {t('negotiation.firstLanguage')}
+                </Label>
+                <LanguagePicker
+                  id="host-lang"
+                  value={lang}
+                  onChange={setLang}
+                  languages={languages}
+                />
+              </>
+            )}
+            <CaptionList
+              captions={live.captions}
+              partial={live.partial}
+              lang={target}
+              languages={languages}
+            />
+          </Card>
+          {session.negotiation && (
+            <SecondLane
+              sessionId={session.session_id}
+              lang={otherLang}
+              onLang={setOtherLang}
+              languages={languages}
+            />
+          )}
+        </div>
       </section>
       <aside className="min-w-0 space-y-4">
+        {session.negotiation && <NegotiationPanel meetingId={session.meeting_id} />}
         <Card className="space-y-3 p-4">
           <h2 className="font-medium">{t('live.shareTitle')}</h2>
           <p className="text-xs text-muted-foreground">{t('live.shareHint')}</p>
@@ -241,7 +318,7 @@ function Running({
             </a>
           </Button>
           <p className="text-sm text-muted-foreground">
-            {t('live.viewers', { count: live.viewers })}
+            {t('live.viewers', { count: Math.max(0, live.viewers - ownLanes) })}
             {live.delayMs !== null &&
               ` · ${t('live.captionDelay', { seconds: (live.delayMs / 1000).toFixed(1) })}`}
           </p>
@@ -268,7 +345,53 @@ function Running({
   );
 }
 
-function Ended({ meetingId, onAgain }: { meetingId: string; onAgain: () => void }) {
+function SecondLane({
+  sessionId,
+  lang,
+  onLang,
+  languages,
+}: {
+  sessionId: string;
+  lang: string;
+  onLang: (v: string) => void;
+  languages: LiveLanguage[];
+}) {
+  const { t } = useTranslation();
+  const target = lang === ORIGINAL ? null : lang;
+  const live = useLiveCaptions(sessionId, null, target);
+  return (
+    <Card
+      className="max-h-[70dvh] space-y-3 overflow-y-auto p-4 sm:p-6"
+      data-testid="second-lane"
+    >
+      <Label htmlFor="host-lang-second" className="sr-only">
+        {t('negotiation.secondLanguage')}
+      </Label>
+      <LanguagePicker id="host-lang-second" value={lang} onChange={onLang} languages={languages} />
+      {live.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {live.error}
+        </p>
+      )}
+      <CaptionList
+        captions={live.captions}
+        partial={live.partial}
+        lang={target}
+        languages={languages}
+      />
+    </Card>
+  );
+}
+
+function Ended({
+  meetingId,
+  negotiation,
+  onAgain,
+}: {
+  meetingId: string;
+  negotiation: boolean;
+  onAgain: () => void;
+}) {
   const { t } = useTranslation();
   return (
     <div className="mx-auto max-w-xl space-y-4 px-4 py-8 text-center sm:px-6">
@@ -282,6 +405,11 @@ function Ended({ meetingId, onAgain }: { meetingId: string; onAgain: () => void 
           {t('live.startAnother')}
         </Button>
       </div>
+      {negotiation && (
+        <div className="text-left">
+          <NegotiationPanel meetingId={meetingId} />
+        </div>
+      )}
     </div>
   );
 }

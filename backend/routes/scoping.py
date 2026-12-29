@@ -20,6 +20,7 @@ from ..database.models import (
     User,
     UserRole,
 )
+from ..database.negotiation import NegotiationItem
 from ..meetings import ledger
 from ..meetings.accounts import OrgUser
 from ..meetings.audit import AccessEvent
@@ -34,6 +35,7 @@ _PATH_OBJECTS = {
     "speaker_id": Speaker,
     "approval_id": Approval,
     "set_id": AgreedPointSet,
+    "item_id": NegotiationItem,
     "term_id": GlossaryTerm,
     "entity_id": Entity,
     # Ledger paths: the handler checks these against the caller's org itself.

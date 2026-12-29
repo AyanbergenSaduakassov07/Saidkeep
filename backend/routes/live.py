@@ -13,6 +13,7 @@ import hmac
 import logging
 import time
 from datetime import UTC, datetime
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
@@ -33,6 +34,7 @@ from ..live.session import LiveRuntime, get_runtime, start_runtime
 from ..live.translate import get_translator
 from ..meetings.audit import AccessEvent
 from ..meetings.live_access import guest_org, live_host, viewer_still_allowed
+from ..meetings.negotiation import MAX_TEXT, new_item
 from ..meetings.scope import require_record, resolve_org, scoped_session
 from .limits import limit_live_view, limit_upload
 from .scoping import request_db as get_db
@@ -58,6 +60,7 @@ class StartIn(BaseModel):
     consent_confirmed: bool = False
     source_language: str | None = None
     org_id: str | None = None
+    red_lines: list[Annotated[str, Field(max_length=MAX_TEXT)]] = Field(default_factory=list, max_length=20)
 
 
 class StartOut(BaseModel):
@@ -129,6 +132,8 @@ async def start_session(body: StartIn, db: Session = Depends(get_db)) -> StartOu
     db.flush()
     row = LiveSession(meeting_id=meeting.id, org_id=organization.id, source_language=source)
     db.add(row)
+    for text in filter(str.strip, body.red_lines):
+        db.add(new_item(organization.id, meeting.id, "red_line", text, db.info["actor"].user_id))
     db.commit()
     try:
         asr, translator = get_asr(db=db, org_id=organization.id), get_translator()
