@@ -756,7 +756,7 @@
   "approval": {
     "sign": "Sign with ЭЦП",
     "downloadSignature": "Download signature (.cms)",
-    "downloadSignedPdf": "Download signed PDF",
+    "downloadSignedPdf": "PDF with signature details",
     "sign_not_running": "NCALayer is not running. Start NCALayer and try again.",
     "sign_cancelled": "Signing was cancelled.",
     "sign_failed": "Signing failed. Check the key and that the minutes were not changed.",

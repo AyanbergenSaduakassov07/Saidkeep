@@ -81,14 +81,16 @@ def approved_unsigned(db):
 
 
 @pytest.mark.parametrize(
-    ("lang", "expected_heading"),
+    ("lang", "expected_heading", "expected_note_phrase"),
     [
-        ("en", "Signature Information"),
-        ("ru", "Сведения об электронной подписи"),
-        ("kk", "Электрондық қолтаңба туралы мәлімет"),
+        ("en", "Signature Information", "no embedded signature"),
+        ("ru", "Сведения об электронной подписи", "подпись не встроена"),
+        ("kk", "Электрондық қолтаңба туралы мәлімет", "ендірілген қолтаңба жоқ"),
     ],
 )
-def test_render_signed_pdf_has_signature_page_and_kazakh_text(signed_approval, tmp_path, lang, expected_heading):
+def test_render_signed_pdf_has_signature_page_and_kazakh_text(
+    signed_approval, tmp_path, lang, expected_heading, expected_note_phrase
+):
     from backend.meetings.signing_pdf import render_signed_pdf
 
     _org, row, sig = signed_approval
@@ -98,6 +100,8 @@ def test_render_signed_pdf_has_signature_page_and_kazakh_text(signed_approval, t
     text, pages = _extract_pdf_text_and_pages(pdf, tmp_path)
     assert pages >= 2
     assert expected_heading in text
+    assert expected_note_phrase in text
+    assert ".cms" in text
     for needle in (
         "Қазақ тіліндегі хаттама",
         "өндіріс жоспары",

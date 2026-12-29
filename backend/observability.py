@@ -12,6 +12,7 @@ import logging
 import re
 import threading
 import time
+import traceback
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -66,6 +67,14 @@ class JsonLogFormatter(logging.Formatter):
             value = getattr(record, key, None)
             if value is not None:
                 payload[key] = value
+        if record.exc_info and isinstance(record.exc_info, tuple):
+            exc_type, _exc_value, exc_tb = record.exc_info
+            if exc_type is not None:
+                frames = [
+                    {"file": frame.filename, "line": frame.lineno, "function": frame.name}
+                    for frame in traceback.extract_tb(exc_tb)
+                ]
+                payload["exception"] = {"type": exc_type.__name__, "frames": frames}
         return json.dumps(payload, ensure_ascii=False, default=str)
 
 

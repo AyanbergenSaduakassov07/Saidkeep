@@ -764,7 +764,7 @@
   "approval": {
     "sign": "Подписать ЭЦП",
     "downloadSignature": "Скачать подпись (.cms)",
-    "downloadSignedPdf": "Скачать подписанный PDF",
+    "downloadSignedPdf": "PDF со сведениями о подписи",
     "sign_not_running": "NCALayer не запущен. Запустите NCALayer и повторите.",
     "sign_cancelled": "Подписание отменено.",
     "sign_failed": "Не удалось подписать. Проверьте ключ и что протокол не менялся.",

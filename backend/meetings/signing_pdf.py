@@ -31,10 +31,12 @@ TEXT = {
         "field_signed_at": "Signed at",
         "field_sha256": "Content SHA-256",
         "note": (
-            "Verification note: the CMS digest matches SHA-256 of the approved UTF-8 text and the signer "
-            "certificate RSA signature was verified within its validity window. Root CA chain to НУЦ РК, "
-            "OCSP/CRL revocation, and GOST keys are not yet checked automatically; verify the detached "
-            ".cms file before using this document as legal evidence."
+            "Verification note: this PDF has no embedded signature. The detached .cms file covers the raw "
+            "approved UTF-8 text, so verifying .cms against this PDF will fail. The CMS digest matches "
+            "SHA-256 of the approved UTF-8 text and the signer certificate RSA signature was verified within "
+            "its validity window. Root CA chain to НУЦ РК, OCSP/CRL revocation, and GOST keys are not yet "
+            "checked automatically; verify the detached .cms file against the approved text before using "
+            "this document as legal evidence."
         ),
         "none": "—",
     },
@@ -53,10 +55,12 @@ TEXT = {
         "field_signed_at": "Дата и время подписания",
         "field_sha256": "SHA-256 содержимого",
         "note": (
-            "Примечание о проверке: хеш CMS совпадает с SHA-256 утверждённого текста в UTF-8, а подпись "
-            "RSA проверена в пределах срока действия сертификата. Цепочка доверия к корневому УЦ НУЦ РК, "
-            "проверка отзыва (OCSP/CRL) и ключи ГОСТ пока не выполняются автоматически; проверьте "
-            "откреплённый файл .cms перед использованием документа как юридического доказательства."
+            "Примечание о проверке: в этот PDF подпись не встроена. Откреплённый файл .cms подписывает "
+            "исходный утверждённый текст в UTF-8, поэтому проверка .cms по этому PDF не пройдёт. Хеш CMS "
+            "совпадает с SHA-256 утверждённого текста в UTF-8, а подпись RSA проверена в пределах срока "
+            "действия сертификата. Цепочка доверия к корневому УЦ НУЦ РК, проверка отзыва (OCSP/CRL) и "
+            "ключи ГОСТ пока не выполняются автоматически; проверяйте откреплённый файл .cms по "
+            "утверждённому тексту перед использованием документа как юридического доказательства."
         ),
         "none": "—",
     },
@@ -75,10 +79,13 @@ TEXT = {
         "field_signed_at": "Қол қойылған уақыты",
         "field_sha256": "Мазмұнның SHA-256",
         "note": (
-            "Тексеру туралы ескерту: CMS хэші бекітілген UTF-8 мәтінінің SHA-256 мәніне сәйкес келеді, "
+            "Тексеру туралы ескерту: бұл PDF файлында ендірілген қолтаңба жоқ. Бөлек .cms файлы "
+            "бекітілген бастапқы UTF-8 мәтінін қамтиды, сондықтан .cms файлын осы PDF арқылы тексеру "
+            "сәтсіз аяқталады. CMS хэші бекітілген UTF-8 мәтінінің SHA-256 мәніне сәйкес келеді, "
             "ал RSA қолтаңбасы сертификаттың жарамдылық мерзімі ішінде тексерілді. ҚР ҰКО түбірлік "
             "сертификат тізбегі, OCSP/CRL кері қайтаруын тексеру және ГОСТ кілттері әзірге автоматты "
-            "түрде тексерілмейді; заңды дәлел ретінде қолданар алдында .cms файлын тексеріңіз."
+            "түрде тексерілмейді; заңды дәлел ретінде қолданар алдында .cms файлын бекітілген мәтінмен "
+            "тексеріңіз."
         ),
         "none": "—",
     },

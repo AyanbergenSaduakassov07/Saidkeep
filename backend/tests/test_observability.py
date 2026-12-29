@@ -96,6 +96,36 @@ def test_metrics_registry_groups_by_method_route_and_status_class():
     assert by_key[("POST", "/api/meetings", "5xx")]["count"] == 1
 
 
+def test_json_log_formatter_includes_exception_type_and_frames_without_message():
+    import sys
+
+    formatter = observability.JsonLogFormatter()
+    secret = "alice@example.org secret-password-123"
+    try:
+        raise ValueError(f"failed for {secret}")
+    except ValueError:
+        exc_info = sys.exc_info()
+
+    record = logging.LogRecord(
+        name="backend.observability",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="unhandled_error",
+        args=(),
+        exc_info=exc_info,
+    )
+    rendered = formatter.format(record)
+    parsed = json.loads(rendered)
+    assert parsed["exception"]["type"] == "ValueError"
+    frames = parsed["exception"]["frames"]
+    assert isinstance(frames, list) and len(frames) >= 1
+    assert frames[-1]["function"] == "test_json_log_formatter_includes_exception_type_and_frames_without_message"
+    assert frames[-1]["file"].endswith("test_observability.py")
+    assert isinstance(frames[-1]["line"], int)
+    assert secret not in rendered
+
+
 def test_json_log_formatter_emits_only_safe_structured_fields():
     formatter = observability.JsonLogFormatter()
     record = logging.LogRecord(

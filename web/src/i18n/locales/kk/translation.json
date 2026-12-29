@@ -756,7 +756,7 @@
   "approval": {
     "sign": "ЭЦҚ-мен қол қою",
     "downloadSignature": "Қолтаңбаны жүктеу (.cms)",
-    "downloadSignedPdf": "Қол қойылған PDF жүктеу",
+    "downloadSignedPdf": "Қолтаңба мәліметі бар PDF",
     "sign_not_running": "NCALayer қосылмаған. NCALayer-ді іске қосып, қайталаңыз.",
     "sign_cancelled": "Қол қою тоқтатылды.",
     "sign_failed": "Қол қою мүмкін болмады. Кілтті және хаттама өзгермегенін тексеріңіз.",
