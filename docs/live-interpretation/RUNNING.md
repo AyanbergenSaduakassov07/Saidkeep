@@ -71,6 +71,8 @@ The same model serves batch transcription and live captions. Diarization
 defaults to off.
 
 Air-gapped host: build the bundle on a connected machine, then load it on the target.
+The bundle script builds with `INSTALL_LOCAL_ASR=1` and forwards `INSTALL_LOCAL_DIARIZATION`
+(default `0`; set `INSTALL_LOCAL_DIARIZATION=1` to include CPU PyTorch and pyannote.audio).
 
 ```bash
 sh deploy/airgap-bundle.sh ./airgap-bundle     # connected machine; copy the folder across

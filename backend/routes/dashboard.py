@@ -13,13 +13,15 @@ rather than silent.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from ..ai import router as ai_router
 from ..database import (
     Commitment,
     Decision,
@@ -30,6 +32,7 @@ from ..database import (
 )
 from ..live.translate import get_translator
 from ..meetings.commitments import list_commitments
+from ..meetings.redaction import redact_for_egress
 from ..meetings.scope import resolve_org
 from .scoping import request_db as get_db
 
@@ -49,13 +52,30 @@ TOP_RISK_SEVERITIES = ("critical", "high")
 
 MAX_PEOPLE = 5
 MAX_RISKS = 5
+SUPPORTED_LANGS = frozenset({"en", "ru", "kk"})
+TRANSLATION_TIMEOUT_S = 3.0
 _MAX_TRANSLATION_CACHE = 512
-_RISK_TRANSLATION_CACHE: dict[tuple[str, str, str], str] = {}
+_RISK_TRANSLATION_CACHE: dict[tuple[str, str, str], str | None] = {}
 
 
 def clear_risk_translation_cache() -> None:
     """Clear the in-process risk-title translation cache."""
     _RISK_TRANSLATION_CACHE.clear()
+
+
+def _store_translation(key: tuple[str, str, str], value: str | None) -> None:
+    if len(_RISK_TRANSLATION_CACHE) >= _MAX_TRANSLATION_CACHE:
+        _RISK_TRANSLATION_CACHE.clear()
+    _RISK_TRANSLATION_CACHE[key] = value
+
+
+def _translator_host(translator) -> str | None:
+    if getattr(translator, "name", None) == "google_translate":
+        return "translation.googleapis.com"
+    provider = getattr(translator, "_provider", None)
+    if provider is not None:
+        return ai_router._provider_host(provider)
+    return None
 
 
 def _normalize_lang(value: str | None) -> str | None:
@@ -116,19 +136,21 @@ class RiskSummary(BaseModel):
     title_translation_language: str | None = None
 
 
-async def _translate_risk_titles(risks: list[RiskSummary], target_lang: str) -> None:
+async def _translate_risk_titles(risks: list[RiskSummary], target_lang: str, org_id: str) -> None:
     """Populate reader-language translations without mutating original risk titles."""
-    pending: list[RiskSummary] = []
+    pending: list[tuple[RiskSummary, str, tuple[str, str, str]]] = []
     for risk in risks:
         if not risk.title or risk.source_language == target_lang:
             continue
-        cache_key = (risk.title, risk.source_language or "", target_lang)
-        cached = _RISK_TRANSLATION_CACHE.get(cache_key)
-        if cached is not None:
-            risk.title_translation = cached
-            risk.title_translation_language = target_lang
+        redacted = redact_for_egress(risk.title)
+        cache_key = (redacted, risk.source_language or "", target_lang)
+        if cache_key in _RISK_TRANSLATION_CACHE:
+            cached = _RISK_TRANSLATION_CACHE[cache_key]
+            if cached:
+                risk.title_translation = cached
+                risk.title_translation_language = target_lang
             continue
-        pending.append(risk)
+        pending.append((risk, redacted, cache_key))
 
     if not pending:
         return
@@ -137,28 +159,46 @@ async def _translate_risk_titles(risks: list[RiskSummary], target_lang: str) -> 
         translator = get_translator()
     except Exception as exc:
         logger.warning("Risk title translator unavailable (%s)", type(exc).__name__)
+        for _, _, cache_key in pending:
+            _store_translation(cache_key, None)
         return
 
-    for risk in pending:
-        cache_key = (risk.title, risk.source_language or "", target_lang)
+    try:
+        ai_router.enforce("translate", _translator_host(translator), org_id=org_id)
+    except ai_router.PolicyError as exc:
+        logger.warning("Risk title translation blocked by policy: %s", exc)
+        return
+
+    async def _translate_one(risk: RiskSummary, redacted: str, cache_key: tuple[str, str, str]) -> None:
         try:
             translated_map = await translator.translate(
-                risk.title,
+                redacted,
                 source=risk.source_language,
                 targets=[target_lang],
                 context=[],
             )
         except Exception as exc:
             logger.warning("Risk title translation failed for %s (%s)", risk.id, type(exc).__name__)
-            continue
+            _store_translation(cache_key, None)
+            return
         translated = (translated_map.get(target_lang) or "").strip()
         if not translated:
-            continue
-        if len(_RISK_TRANSLATION_CACHE) >= _MAX_TRANSLATION_CACHE:
-            _RISK_TRANSLATION_CACHE.clear()
-        _RISK_TRANSLATION_CACHE[cache_key] = translated
+            _store_translation(cache_key, None)
+            return
+        _store_translation(cache_key, translated)
         risk.title_translation = translated
         risk.title_translation_language = target_lang
+
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*(_translate_one(r, text, key) for r, text, key in pending), return_exceptions=True),
+            timeout=TRANSLATION_TIMEOUT_S,
+        )
+    except TimeoutError:
+        logger.warning("Risk title translation timed out after %.2fs", TRANSLATION_TIMEOUT_S)
+        for _, _, cache_key in pending:
+            if cache_key not in _RISK_TRANSLATION_CACHE:
+                _store_translation(cache_key, None)
 
 
 class ExtractionQuality(BaseModel):
@@ -213,6 +253,9 @@ async def get_dashboard(
     a dead end.
     """
     organization = resolve_org(db, db.info["actor"].org_id, org_id)
+    target_lang = _normalize_lang(lang)
+    if lang is not None and target_lang not in SUPPORTED_LANGS:
+        raise HTTPException(status_code=422, detail="lang must be one of: en, kk, ru")
     cutoff = datetime.now(UTC) - timedelta(days=period_days)
 
     meetings = db.query(Meeting).filter(Meeting.org_id == organization.id, Meeting.created_at >= cutoff).all()
@@ -262,9 +305,8 @@ async def get_dashboard(
             )
         )
 
-    target_lang = _normalize_lang(lang)
     if target_lang and top_risks:
-        await _translate_risk_titles(top_risks, target_lang)
+        await _translate_risk_titles(top_risks, target_lang, organization.id)
 
     # -- most active people ------------------------------------------------
     people = {u.id: u for u in db.query(User).filter(User.org_id == organization.id).all()}
