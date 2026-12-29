@@ -10,22 +10,22 @@ Self-hosted base, API-key auth, consent on upload, MCP tools, Docker, Playwright
 
 Quality
 - [ ] Record 5-10 real meetings (with consent), annotate by hand, freeze them in `backend/eval`, report precision and recall per item type; gate PRs with `just eval-ci`
-- [ ] AMI precision: setup and icebreaker chatter is still extracted (38 items for about 8 real ones); re-measure after the "skip logistics" rule
+- [ ] AMI precision: chatter rule and frozen eval cases are in; not re-measured on a live model (was 38 items for about 8 real ones)
 - [ ] A stronger default model for copilot and extraction (free model loops on Kazakh questions and repeats items)
-- [ ] Local embeddings (`bge-m3`) so retrieval and the fact-checker work without paid credits
+- [ ] Local embeddings (`bge-m3`): provider, model tracking and re-index are in; not yet run against a real Ollama
 - [ ] Kazakh transcription: about 1 word in 6 wrong on `large-v3-turbo`; try a Kazakh fine-tune and punctuation restoration (prompt 14)
-- [ ] Russian interviews: action items come out as past activities, not tasks
+- [ ] Russian interviews: past-activity rule and eval case are in; not measured on a live model
 
 Product
-- [ ] Local-only mode: faster-whisper plus an Ollama model, so no audio leaves the machine
-- [ ] Copilot: follow-up questions keep context; conversation kept per meeting; generated follow-up suggestions
-- [ ] Cross-meeting memory in the UI ("you promised this three weeks ago")
-- [ ] Dashboard: upload call-to-action on an empty org; top risks in the reader's language; "not checked yet" instead of a bare dash
-- [ ] Audio player: play while the waveform loads
+- [ ] Local-only mode: `SAIDKEEP_MODEL_POLICY=local_only` and the offline ASR Dockerfile are in; image never built
+- [ ] Copilot: follow-ups keep context and the conversation is kept per meeting; open: generated follow-up suggestions
+- [x] Cross-meeting memory in the UI ("you promised this three weeks ago")
+- [x] Dashboard: upload call-to-action on an empty org; top risks in the reader's language; "not checked yet" instead of a bare dash
+- [x] Audio player: play while the waveform loads
 
 v1.0 ship list
 - [ ] Hosted demo with consented sample meetings
-- [ ] Backup and restore for the data directory; upgrade path tested from v0.2 data
+- [x] Backup and restore for the data directory; upgrade path tested from v0.2 data
 - [ ] Docs site: setup, providers, MCP, privacy model
 
 ## 2027 roadmap: decision & commitment OS
@@ -48,18 +48,18 @@ Exit: 10 annotated real meetings; precision ≥ 0.8 on поручения with a
 Exit: paid pilot with one Samruk subsidiary or bank; ≥ 70% of поручения have an owner and deadline within 24 h.
 - [x] 08 Connector SDK + Bitrix24 + webhooks/public API (X13 X1 X15)
 - [x] 09 ЭЦП signing via NCALayer (X3)
-- [ ] 10 (mostly built; open: email/Bitrix chaser channels, semi-annual PDF) Протокол → поручения → chaser → справка об исполнении, agenda/report agents (A1 G2 G3 G4 I5 I7 G8)
+- [x] 10 Протокол → поручения → chaser → справка об исполнении, agenda/report agents (A1 G2 G3 G4 I5 I7 G8)
 - [ ] 11 Negotiation room, entity graph, counterparty dossier, brief, follow-up (A4 M4 M5 I3 G1)
 - [ ] 12 On-prem appliance, Postgres, model router, default redaction, admin console (P3 P4 P7 P8 P11)
 - [x] 13 Evidence hashes, retention, legal hold, handover pack, glossary (M7 M8 M10 M11)
-- [ ] 14 Kazakh ASR fine-tune + code-switching eval (C5 C6)
-- [ ] 15 Mobile PWA capture, document ingest, consent engine, chair mode (C10 C12 C16 U2)
+- [ ] 14 (offline KK/RU eval harness done; open: fine-tune) Kazakh ASR fine-tune + code-switching eval (C5 C6)
+- [ ] 15 (offline PWA upload, scanned-PDF OCR done; open: phone test) Mobile PWA capture, document ingest, consent engine, chair mode (C10 C12 C16 U2)
 
 ### P3 Enterprise readiness + global capture (Jun–Aug 2027)
 Exit: 2 KZ pilots + 1 global design partner; security questionnaire passes.
-- [ ] 16 Zoom RTMS, Teams/Meet transcripts, email/Telegram ingest, Slack/Teams bot (C7 C8 C9 C13 X10)
+- [ ] 16 (Teams/Meet/Zoom VTT and SRT import done) Zoom RTMS, Teams/Meet transcripts, email/Telegram ingest, Slack/Teams bot (C7 C8 C9 C13 X10)
 - [ ] 17 (parked, see integrations-documentolog-1c.md) Documentolog (→ ЕСЭДО) and 1C connectors (X4 X5)
-- [ ] 18 SSO/SCIM, KZ/EU/UAE tenants, residency, observability, billing, compliance packs (X16 P5 P9 P10 P13 M12)
+- [ ] 18 (metrics and JSON logs done) SSO/SCIM, KZ/EU/UAE tenants, residency, observability, billing, compliance packs (X16 P5 P9 P10 P13 M12)
 - [ ] 19 Board, bank-committee and GR modules, compliance agent (A2 A3 A8 G7 I13)
 - [ ] 20 Construction claims, contradiction detector, risk score, precedents (A5 I2 I4 I6)
 

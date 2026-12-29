@@ -8,6 +8,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Renamed MeetingOS to **Saidkeep**: new logo, Evergreen & Porcelain design system, `SAIDKEEP_*` env vars, `saidkeep.db`, MCP server `saidkeep`, repository `Saidkeep`. Old `MEETINGOS_*` vars, `meetingos.db`, browser settings and session cookies keep working.
 
 ### Added
+- Teams, Meet and Zoom transcript import (VTT/SRT); local OCR for scanned PDFs.
+- Email and Bitrix24 reminder channels; semi-annual PDF report; signed-minutes PDF with signature details; Bitrix24 webhook settings.
+- Meeting job queue with a per-meeting lease, optional arq/Redis compose profile.
+- Backup and restore; offline upload in the PWA; on-prem compose profile.
+- Saved copilot conversations per meeting; cross-meeting commitment memory; negotiation mode.
+- `local_only` installation policy; embedding model tracking and re-index command.
+- Admin metrics and JSON logs; offline KK/RU ASR eval harness.
+
+### Fixed
+- Keyword search ranked stronger matches lower; a restart during analysis re-transcribed the audio.
+
 - Consent engine and off-the-record gaps; per-task model policy (`local_only`); counterparty entities, dossier and brief; glossary in live ASR and Kazakh punctuation; CER in the ASR eval.
 - Handover pack and one-action reassign for a leaving person; org glossary with aliases used by ASR, extraction and search.
 - ЭЦП signing of approved minutes through NCALayer with server-side CMS verification.

@@ -53,6 +53,7 @@
 
 **December 2026: P2 "Secretariat loop" mostly built**
 
+- **Latest.** Transcript import (VTT/SRT), scanned-PDF OCR, offline PWA upload, backup and restore, email and Bitrix24 reminders, negotiation mode, an optional job queue and a `local_only` policy. See [CHANGELOG.md](CHANGELOG.md).
 - **Telegram bot and MCP v2.** Reminders, account linking and ledger tools for agents.
 - **My work and search.** A personal home (what I owe, what is owed to me, approvals) and global search that understands your glossary aliases.
 - **Connector SDK and Bitrix24.** Push a ledger record to Bitrix24 as a task, audited and idempotent.
@@ -650,7 +651,7 @@ Strategy, feature IDs and architecture: [docs/strategy/PRODUCT-STRATEGY-2027.md]
 | **P4 Verticals + agents** | Sep–Dec 2027 | IC memory, negotiation coach, field/HSE, AR/UZ/TR/ZH | ⚪ Planned |
 | **P5 Decision OS** | 2028 | Promise vs reality across SAP/CLM/CRM | ⚪ Planned |
 
-**Next up:** finish prompts 11 (negotiation mode, guest confirm), 12 (Postgres, queue, on-prem profile, name redaction), 14 (model comparison), 15 (mobile capture, chair mode), then P3 capture connectors. Waiting on the owner: Recall.ai key, Google Cloud credentials for Chirp 3, Kazakh TTS provider, a real-call latency test.
+**Next up:** 12 (Postgres, admin console), 14 (Kazakh ASR fine-tune), 15 (phone test, chair mode), then P3 capture connectors. Not yet verified: Docker images, a real Redis, a real local embedder and OCR engine, live email. Waiting on the owner: 10 consented real meetings, Recall.ai key, Google Cloud credentials for Chirp 3, Kazakh TTS provider.
 
 **Honest limits today:** with free OpenRouter models, the copilot often fails when question and meeting languages differ. Extraction sometimes picks up small talk. Kazakh WER near 0.3 means Kazakh minutes need human review, which the approval flow enforces. Screenshots predate P2.
 
